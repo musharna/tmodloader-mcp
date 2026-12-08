@@ -79,7 +79,9 @@ def player_token(name: str | None) -> str | None:
     """A character name as a filename fragment, or None if there is no name.
 
     Lowercase, runs of non-alphanumerics collapsed to one `-`, trimmed, plus
-    four hex of the MD5 of the ORIGINAL bytes.
+    four hex of the MD5 of the ORIGINAL name, not the slug, as .NET encodes it
+    to UTF-8 (`_dotnet_utf8`). That is the name's own UTF-8 unless it holds an
+    unpaired surrogate.
 
     The hash is always present rather than only on collision. Adding it only
     when two names clash needs both sides to agree about WHEN, and they cannot

@@ -53,6 +53,9 @@ namespace Responder.Tests
 		[Fact]
 		public void ALoneSurrogateHashesAsTheReplacementCharacter() {
 			Assert.Equal("bob-2e27", DevArtifacts.PlayerToken("Bob\ud800"));
+			// The exact input issue 126 crashed on. A lone high and a lone
+			// low surrogate both become U+FFFD, so they share a token.
+			Assert.Equal("player-9b75", DevArtifacts.PlayerToken("\ud800"));
 			Assert.Equal("player-9b75", DevArtifacts.PlayerToken("\udfff"));
 			// The same bytes as a literal U+FFFD, which is what makes it the
 			// replacement character and not some other encoding of it.

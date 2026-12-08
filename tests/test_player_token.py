@@ -56,6 +56,9 @@ def test_a_name_with_no_alphanumerics_still_produces_a_usable_token():
 # encoder in PlayerTokenTests.ALoneSurrogateHashesAsTheReplacementCharacter.
 SURROGATE_VECTORS = [
     ("Bob\ud800", "bob-2e27"),
+    # The exact input issue 126 crashed on. A lone high and a lone low
+    # surrogate both become U+FFFD, so they share a token.
+    ("\ud800", "player-9b75"),
     ("\udfff", "player-9b75"),
     # A high and low surrogate held as two code points: .NET sees one valid
     # pair, the emoji, so this must hash as the emoji does and not as two
