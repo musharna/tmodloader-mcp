@@ -84,3 +84,33 @@ def test_surrogate_handling_leaves_valid_names_alone():
 @pytest.mark.parametrize("empty", [None, "", "   "])
 def test_no_character_yet_has_no_token(empty):
     assert player_token(empty) is None
+
+
+def test_the_digest_survives_a_host_that_refuses_md5_for_security(monkeypatch):
+    # On a FIPS-mode host OpenSSL refuses MD5 unless the caller says it is not
+    # for security; `usedforsecurity=False` is the only thing that lets the token
+    # be computed there. No FIPS host is available to CI, so this stand-in
+    # refuses exactly as `_hashlib` does: any truthy `usedforsecurity`, the
+    # default included (Python's own `bool` converter, so None counts as False).
+    import hashlib
+
+    real_md5 = hashlib.md5
+    calls = []
+
+    def fips_md5(data=b"", *, usedforsecurity=True):
+        calls.append(usedforsecurity)
+        if usedforsecurity:
+            raise ValueError("[digital envelope routines] unsupported")
+        return real_md5(data, usedforsecurity=False)
+
+    monkeypatch.setattr(hashlib, "md5", fips_md5)
+    # Control on the stand-in itself: it does refuse a security use, so the
+    # assertions below cannot pass because it accepts everything.
+    with pytest.raises(ValueError, match="unsupported"):
+        fips_md5(b"n43n")
+    calls.clear()
+    # Valid path: the same exact tokens as on an ordinary host, and the one
+    # md5 call per name was made with the flag that host accepts.
+    assert player_token("n43n") == "n43n-003f"
+    assert player_token("Bob\ud800") == "bob-2e27"
+    assert calls == [False, False]
