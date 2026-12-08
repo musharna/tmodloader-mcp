@@ -669,6 +669,313 @@ def test_refusing_to_launch_over_a_running_game_kills_nothing(monkeypatch):
     assert killed == [], "refusing to launch killed the game that was already up"
 
 
+# ---- launch(): what it hands each collaborator, value for value ------------
+#
+# The tests above check that launch spawns, waits and cleans up. The nightly
+# mutation run (issue 60) showed none of them looked at WHAT it handed over: the
+# server's command line, the spawn arguments, the session's fields, the text of
+# every refusal could each be changed and the suite stayed green. These pin
+# them by value.
+
+
+class _ScriptedLaunch:
+    """Every collaborator of `launch` replaced by a recorder.
+
+    `tables` are the successive answers of `_pid_table`; the last one repeats.
+    The real `world_problem` and `_clear_stale_artifacts` run (the latter
+    against `tmp_path`), recorded on the way through.
+    """
+
+    def __init__(self, monkeypatch, *, tables, wait_raises=None):
+        self.tables = list(tables)
+        self.pid_queries: list[object] = []
+        self.spawns: list[tuple[list[str], dict]] = []
+        self.waits: list[tuple[object, dict]] = []
+        self.clears: list[tuple[object, dict]] = []
+        self.wait_raises = wait_raises
+
+        def pid_table(cfg):
+            self.pid_queries.append(cfg)
+            return self.tables.pop(0) if len(self.tables) > 1 else self.tables[0]
+
+        def popen(cmd, **kwargs):
+            self.spawns.append((list(cmd), kwargs))
+
+        def wait(cfg, **kwargs):
+            self.waits.append((cfg, kwargs))
+            if self.wait_raises is not None:
+                raise self.wait_raises
+
+        real_clear = session_mod._clear_stale_artifacts
+
+        def clear(cfg, **kwargs):
+            self.clears.append((cfg, kwargs))
+            real_clear(cfg, **kwargs)
+
+        monkeypatch.setattr(session_mod, "_pid_table", pid_table)
+        monkeypatch.setattr(session_mod.subprocess, "Popen", popen)
+        monkeypatch.setattr(session_mod, "_wait_ready", wait)
+        monkeypatch.setattr(session_mod, "_clear_stale_artifacts", clear)
+
+
+_STAMPS = {4808: "133700000000000001", 5150: "133700000000000002"}
+
+_SPAWN_KWARGS = {
+    "cwd": "/fake/tml",
+    "stdout": session_mod.subprocess.DEVNULL,
+    "stderr": session_mod.subprocess.DEVNULL,
+    "stdin": session_mod.subprocess.DEVNULL,
+}
+
+
+def test_launch_hands_every_collaborator_exactly_what_it_was_asked_for(
+    monkeypatch, tmp_path
+):
+    """The server command line, both spawns' arguments, the readiness wait,
+    the stale-artifact sweep and the returned Session, each compared whole."""
+    cfg = cfg_for(tmp_path)
+    world = r"C:\Worlds\Asked.wld"
+    run = _ScriptedLaunch(monkeypatch, tables=[{}, dict(_STAMPS)])
+
+    sess = session_mod.launch(
+        cfg, "server_client", port=7777, player="Betula", world=world, timeout=12.5
+    )
+
+    assert [cmd for cmd, _ in run.spawns] == [
+        [
+            "/fake/dotnet",
+            "tModLoader.dll",
+            "-server",
+            "-world",
+            world,
+            "-players",
+            "4",
+            "-port",
+            "7777",
+            "-noupnp",
+            "-lang",
+            "en-US",
+        ],
+        _join_cmd(cfg, 7777, "Betula"),
+    ]
+    # No console window, no inherited handles, started in the install folder:
+    # the same for both processes.
+    assert [kwargs for _, kwargs in run.spawns] == [_SPAWN_KWARGS, _SPAWN_KWARGS]
+
+    assert len(run.waits) == 1
+    assert run.waits[0][0] is cfg
+    assert run.waits[0][1] == {
+        "mode": "server_client",
+        "player": "Betula",
+        "timeout": 12.5,
+        "port": 7777,
+    }
+    assert len(run.clears) == 1
+    assert run.clears[0][0] is cfg
+    assert run.clears[0][1] == {"player": "Betula", "port": 7777}
+
+    # Asked of THIS config, both times: before (who is already running) and
+    # after (what this launch started).
+    assert len(run.pid_queries) == 2
+    assert all(q is cfg for q in run.pid_queries)
+
+    assert sess.cfg is cfg
+    assert (sess.mode, sess.port, sess.player, sess.world) == (
+        "server_client",
+        7777,
+        "Betula",
+        world,
+    )
+    assert sess.started == {4808, 5150}
+    assert sess.stamps == _STAMPS
+
+
+def test_launch_without_a_world_loads_the_configured_one(monkeypatch, tmp_path):
+    """No `world` argument: the session records the world it actually loaded,
+    and that is the one the server was told to load."""
+    cfg = cfg_for(tmp_path)
+    run = _ScriptedLaunch(monkeypatch, tables=[{}, dict(_STAMPS)])
+
+    sess = session_mod.launch(cfg, "server_client", port=7777, player="Betula")
+
+    assert sess.world == r"C:\fake\World.wld"
+    server_cmd = run.spawns[0][0]
+    assert server_cmd[server_cmd.index("-world") + 1] == r"C:\fake\World.wld"
+
+
+def test_launch_defaults_are_the_ones_the_tool_documents(monkeypatch, tmp_path):
+    """Called with no keywords, the values that reach the game are the
+    defaults `server.launch` advertises: port 7810, player n43n, 300 s."""
+    cfg = cfg_for(tmp_path)
+    run = _ScriptedLaunch(monkeypatch, tables=[{}, dict(_STAMPS)])
+
+    sess = session_mod.launch(cfg, "server_client")
+
+    assert run.waits[0][1] == {
+        "mode": "server_client",
+        "player": "n43n",
+        "timeout": 300.0,
+        "port": 7810,
+    }
+    assert (sess.port, sess.player) == (7810, "n43n")
+
+
+def test_each_refused_mode_says_its_own_reason_and_spawns_nothing(
+    monkeypatch, tmp_path
+):
+    cfg = cfg_for(tmp_path)
+    run = _ScriptedLaunch(monkeypatch, tables=[{}])
+
+    with pytest.raises(session_mod.SessionError) as single:
+        session_mod.launch(cfg, "singleplayer")
+    with pytest.raises(session_mod.SessionError) as alone:
+        session_mod.launch(cfg, "server")
+    with pytest.raises(session_mod.SessionError) as unknown:
+        session_mod.launch(cfg, "client")
+
+    assert str(single.value) == session_mod.NO_HEADLESS_SINGLEPLAYER
+    assert str(alone.value) == session_mod.NO_EMPTY_SERVER
+    assert str(unknown.value) == (
+        "unknown mode 'client' - expected 'server' or 'server_client'"
+    )
+    assert run.spawns == [] and run.pid_queries == []
+
+    # POSITIVE CONTROL: the one mode that is accepted gets as far as spawning.
+    session_mod.launch(cfg, "server_client")
+    assert len(run.spawns) == 2
+
+
+def test_launch_over_a_running_game_names_the_pids_in_order(monkeypatch, tmp_path):
+    cfg = cfg_for(tmp_path)
+    run = _ScriptedLaunch(monkeypatch, tables=[{31337: "", 7: ""}, {}, dict(_STAMPS)])
+
+    with pytest.raises(session_mod.SessionError) as e:
+        session_mod.launch(cfg, "server_client")
+
+    assert str(e.value) == (
+        "tModLoader is already running (pids [7, 31337]). Close it, "
+        "or stop the previous session - two instances share one save "
+        "directory and would consume each other's trigger files."
+    )
+    assert run.pid_queries == [cfg]
+    assert run.spawns == []
+
+    # POSITIVE CONTROL: once nothing is running, the same call launches.
+    sess = session_mod.launch(cfg, "server_client")
+    assert len(run.spawns) == 2
+    assert sess.started == {4808, 5150}
+
+
+def test_no_world_anywhere_lists_the_worlds_on_disk(monkeypatch, tmp_path):
+    """Neither `world` nor TMODLOADER_WORLD_WIN: the refusal lists the real
+    `.wld` files in the save directory, newest first, or says there are none."""
+    cfg = cfg_for(tmp_path)
+    cfg.world_win = None
+    cfg.save_dir = tmp_path / "save"
+    run = _ScriptedLaunch(monkeypatch, tables=[{}])
+
+    with pytest.raises(session_mod.SessionError) as empty:
+        session_mod.launch(cfg, "server_client")
+
+    worlds = cfg.save_dir / "Worlds"
+    worlds.mkdir(parents=True)
+    for age, name in ((100, "Older"), (10, "Newer")):
+        (worlds / f"{name}.wld").write_bytes(b"")
+        stamp = time.time() - age
+        os.utime(worlds / f"{name}.wld", (stamp, stamp))
+
+    with pytest.raises(session_mod.SessionError) as listed:
+        session_mod.launch(cfg, "server_client")
+
+    head = (
+        "no world to load. Pass `world` as a WINDOWS path, or set "
+        "TMODLOADER_WORLD_WIN. Worlds here:\n"
+    )
+    assert str(empty.value) == head + "  (none in this save directory)"
+    # path_win is None: tmp_path is not under a /mnt/<drive> mount.
+    assert str(listed.value) == head + "  Newer: None\n  Older: None"
+    assert run.spawns == []
+
+    # POSITIVE CONTROL: the same config with a world passed launches.
+    session_mod.launch(cfg, "server_client", world=r"C:\Worlds\Newer.wld")
+    assert len(run.spawns) == 2
+
+
+def test_a_bad_world_is_refused_with_world_problems_own_words(monkeypatch, tmp_path):
+    cfg = cfg_for(tmp_path)
+    run = _ScriptedLaunch(monkeypatch, tables=[{}, {}, dict(_STAMPS)])
+    bad = "/mnt/c/Worlds/Wsl.wld"
+
+    with pytest.raises(session_mod.SessionError) as e:
+        session_mod.launch(cfg, "server_client", world=bad)
+
+    assert str(e.value) == session_mod.world_problem(bad)
+    assert str(e.value).startswith("world path '/mnt/c/Worlds/Wsl.wld' is a WSL path.")
+    assert run.spawns == []
+
+    # POSITIVE CONTROL: a Windows path to a .wld goes through.
+    sess = session_mod.launch(cfg, "server_client", world=r"C:\Worlds\Good.wld")
+    assert sess.world == r"C:\Worlds\Good.wld"
+
+
+def test_a_failed_launch_hands_stop_what_it_salvaged_and_keeps_its_own_error(
+    monkeypatch, tmp_path
+):
+    """The unwind: the process table is asked of THIS config, `stop` gets a
+    session holding exactly the new pids and their stamps, and a leak `stop`
+    reports is attached to the readiness error as a note, not raised over it."""
+    cfg = cfg_for(tmp_path)
+    timed_out = session_mod.SessionError("no live heartbeat within 300s")
+    run = _ScriptedLaunch(
+        monkeypatch, tables=[{}, dict(_STAMPS)], wait_raises=timed_out
+    )
+    handed: list[tuple[object, set[int], dict[int, str]]] = []
+
+    def leaky_stop(cfg_, session):
+        handed.append((cfg_, set(session.started), dict(session.stamps)))
+        raise session_mod.SessionError("pid 5150 survived taskkill")
+
+    monkeypatch.setattr(session_mod, "stop", leaky_stop)
+
+    with pytest.raises(session_mod.SessionError) as e:
+        session_mod.launch(cfg, "server_client", port=7777, player="Betula")
+
+    assert e.value is timed_out
+    assert e.value.__notes__ == ["pid 5150 survived taskkill"]
+    assert handed == [(cfg, {4808, 5150}, _STAMPS)]
+    assert run.pid_queries == [cfg, cfg]
+
+    # POSITIVE CONTROL: when the readiness wait succeeds, the same call
+    # returns a session that owns its processes, and nothing is torn down.
+    run.wait_raises = None
+    run.tables = [{}, dict(_STAMPS)]
+    sess = session_mod.launch(cfg, "server_client", port=7777, player="Betula")
+    assert (sess.started, sess.stamps) == ({4808, 5150}, _STAMPS)
+    assert len(handed) == 1, "a successful launch was handed to `stop`"
+
+
+def test_a_process_query_lost_after_ready_is_refused_by_name(monkeypatch, tmp_path):
+    cfg = cfg_for(tmp_path)
+    run = _ScriptedLaunch(monkeypatch, tables=[{}, None, {}, dict(_STAMPS)])
+
+    with pytest.raises(session_mod.SessionError) as e:
+        session_mod.launch(cfg, "server_client")
+
+    assert str(e.value) == (
+        "the game launched and became ready, but the process query failed "
+        "before this session could record what it started - so nothing "
+        "owns those processes and `stop` cannot find them. Close the game "
+        "by hand (or fix powershell.exe and launch again); the next "
+        "launch refuses while any tModLoader is running."
+    )
+    assert run.pid_queries == [cfg, cfg]
+
+    # POSITIVE CONTROL: when the query answers after ready, the same call
+    # returns a session holding what it started.
+    sess = session_mod.launch(cfg, "server_client")
+    assert (sess.started, sess.stamps) == ({4808, 5150}, _STAMPS)
+
+
 # ---- readiness failure advice ------------------------------------------
 
 
