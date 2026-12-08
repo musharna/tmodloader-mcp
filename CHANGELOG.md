@@ -11,6 +11,15 @@ keeping, not because they broke a released API.
 
 ## [Unreleased]
 
+### Fixed
+
+- **A character name holding an unpaired surrogate no longer crashes the
+  tools that take a player name.** JSON such as `"\ud800"` decodes to a
+  string UTF-8 cannot encode, and computing the player's file token raised
+  `UnicodeEncodeError`. The token now hashes the bytes the mod's .NET
+  encoder writes for that name (U+FFFD for each unpaired surrogate), so the
+  harness and the mod still name the same files (#126).
+
 ## [0.8.0] - 2026-11-19
 
 ### Changed

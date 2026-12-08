@@ -41,6 +41,27 @@ namespace Responder.Tests
 			Assert.False(token.StartsWith("-"));
 		}
 
+		/// <summary>
+		/// A name holding an UNPAIRED surrogate, which a .NET string (and a
+		/// Python one) can carry and UTF-8 cannot. Encoding.UTF8 writes each
+		/// one as U+FFFD (EF BF BD) rather than throwing, and those are the
+		/// bytes the harness has to hash too - so the expected tokens here are
+		/// the harness's, and this test is what says the two agree. A Fact,
+		/// not InlineData: xUnit serialises theory data, and a lone surrogate
+		/// is not something to trust a serialiser with.
+		/// </summary>
+		[Fact]
+		public void ALoneSurrogateHashesAsTheReplacementCharacter() {
+			Assert.Equal("bob-2e27", DevArtifacts.PlayerToken("Bob\ud800"));
+			Assert.Equal("player-9b75", DevArtifacts.PlayerToken("\udfff"));
+			// The same bytes as a literal U+FFFD, which is what makes it the
+			// replacement character and not some other encoding of it.
+			Assert.Equal("bob-2e27", DevArtifacts.PlayerToken("Bob\ufffd"));
+			// Positive control: a PAIRED surrogate is a real character and
+			// hashes as its four UTF-8 bytes, not as two replacements.
+			Assert.Equal("bob-1a4d", DevArtifacts.PlayerToken("Bob\ud83d\ude00"));
+		}
+
 		[Theory]
 		[InlineData(null)]
 		[InlineData("")]
