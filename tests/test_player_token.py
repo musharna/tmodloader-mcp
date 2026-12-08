@@ -48,6 +48,39 @@ def test_a_name_with_no_alphanumerics_still_produces_a_usable_token():
     assert re.fullmatch(PLAYER_TOKEN_GRAMMAR, token)
 
 
+# A name holding an UNPAIRED surrogate. A Python str can carry one, and so can
+# the JSON an MCP client sends (`"\\ud800"` decodes to it); UTF-8 cannot, and the
+# encode used to raise UnicodeEncodeError out of every tool that took a player
+# (issue 126). The mod's Encoding.UTF8 writes each one as U+FFFD, so that is
+# what these hash - the same expected tokens are asserted against the real .NET
+# encoder in PlayerTokenTests.ALoneSurrogateHashesAsTheReplacementCharacter.
+SURROGATE_VECTORS = [
+    ("Bob\ud800", "bob-2e27"),
+    # The exact input issue 126 crashed on. A lone high and a lone low
+    # surrogate both become U+FFFD, so they share a token.
+    ("\ud800", "player-9b75"),
+    ("\udfff", "player-9b75"),
+    # A high and low surrogate held as two code points: .NET sees one valid
+    # pair, the emoji, so this must hash as the emoji does and not as two
+    # replacement characters.
+    ("Bob\ud83d\ude00", "bob-1a4d"),
+]
+
+
+@pytest.mark.parametrize("name,expected", SURROGATE_VECTORS)
+def test_a_lone_surrogate_hashes_as_dotnet_encodes_it(name, expected):
+    assert player_token(name) == expected
+
+
+def test_surrogate_handling_leaves_valid_names_alone():
+    # Positive control: the replacement step is a no-op on names UTF-8 can
+    # already encode, the emoji spelled as one code point included.
+    assert player_token("Bob\U0001f600") == "bob-1a4d"
+    assert player_token("Bob\ufffd") == "bob-2e27"
+    for name, expected in VECTORS:
+        assert player_token(name) == expected
+
+
 @pytest.mark.parametrize("empty", [None, "", "   "])
 def test_no_character_yet_has_no_token(empty):
     assert player_token(empty) is None

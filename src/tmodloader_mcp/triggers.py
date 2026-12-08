@@ -51,11 +51,37 @@ _REQUEST_ID = re.compile(r"#(r-[0-9a-f]{4,32})$")
 _NON_ALNUM = re.compile(r"[^a-z0-9]+")
 
 
+def _dotnet_utf8(name: str) -> bytes:
+    """`name` as the bytes .NET's `Encoding.UTF8.GetBytes` gives for it.
+
+    The mod hashes a .NET string and this hashes a Python one, so the token
+    only matches if both produce the same bytes. They differ on an UNPAIRED
+    surrogate, which either kind of string can hold and UTF-8 cannot encode.
+    A name reaches here from JSON an MCP client sent, and `"\\ud800"` decodes
+    to one. Python's `encode("utf-8")` raises on it. .NET writes U+FFFD
+    (EF BF BD) for each unpaired surrogate, and joins a high surrogate
+    followed by a low one into the single character they spell.
+
+    A round trip through UTF-16 does both: `surrogatepass` lets every
+    surrogate through as two bytes, and `replace` on the way back joins the
+    pairs and turns each unpaired one into U+FFFD. `surrogatepass` alone
+    would stop the crash, but it hashes bytes the mod never writes, so the
+    harness would wait for a file under a name the mod does not use.
+    """
+    return (
+        name.encode("utf-16-le", "surrogatepass")
+        .decode("utf-16-le", "replace")
+        .encode("utf-8")
+    )
+
+
 def player_token(name: str | None) -> str | None:
     """A character name as a filename fragment, or None if there is no name.
 
     Lowercase, runs of non-alphanumerics collapsed to one `-`, trimmed, plus
-    four hex of the MD5 of the ORIGINAL bytes.
+    four hex of the MD5 of the ORIGINAL name, not the slug, as .NET encodes it
+    to UTF-8 (`_dotnet_utf8`). That is the name's own UTF-8 unless it holds an
+    unpaired surrogate.
 
     The hash is always present rather than only on collision. Adding it only
     when two names clash needs both sides to agree about WHEN, and they cannot
@@ -68,7 +94,7 @@ def player_token(name: str | None) -> str | None:
     if not name or not name.strip():
         return None
     slug = _NON_ALNUM.sub("-", name.lower()).strip("-")
-    digest = hashlib.md5(name.encode("utf-8"), usedforsecurity=False).hexdigest()[:4]
+    digest = hashlib.md5(_dotnet_utf8(name), usedforsecurity=False).hexdigest()[:4]
     # A name of pure punctuation slugs to "". `player` rather than nothing,
     # because the bare digest does not match PLAYER_TOKEN_GRAMMAR - and a token
     # the grammar rejects is a file `captures` and heartbeat discovery cannot
