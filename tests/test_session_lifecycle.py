@@ -847,7 +847,7 @@ def test_each_refused_mode_says_its_own_reason_and_spawns_nothing(
 
 def test_launch_over_a_running_game_names_the_pids_in_order(monkeypatch, tmp_path):
     cfg = cfg_for(tmp_path)
-    run = _ScriptedLaunch(monkeypatch, tables=[{31337: "", 7: ""}])
+    run = _ScriptedLaunch(monkeypatch, tables=[{31337: "", 7: ""}, {}, dict(_STAMPS)])
 
     with pytest.raises(session_mod.SessionError) as e:
         session_mod.launch(cfg, "server_client")
@@ -859,6 +859,11 @@ def test_launch_over_a_running_game_names_the_pids_in_order(monkeypatch, tmp_pat
     )
     assert run.pid_queries == [cfg]
     assert run.spawns == []
+
+    # POSITIVE CONTROL: once nothing is running, the same call launches.
+    sess = session_mod.launch(cfg, "server_client")
+    assert len(run.spawns) == 2
+    assert sess.started == {4808, 5150}
 
 
 def test_no_world_anywhere_lists_the_worlds_on_disk(monkeypatch, tmp_path):
@@ -940,10 +945,18 @@ def test_a_failed_launch_hands_stop_what_it_salvaged_and_keeps_its_own_error(
     assert handed == [(cfg, {4808, 5150}, _STAMPS)]
     assert run.pid_queries == [cfg, cfg]
 
+    # POSITIVE CONTROL: when the readiness wait succeeds, the same call
+    # returns a session that owns its processes, and nothing is torn down.
+    run.wait_raises = None
+    run.tables = [{}, dict(_STAMPS)]
+    sess = session_mod.launch(cfg, "server_client", port=7777, player="Betula")
+    assert (sess.started, sess.stamps) == ({4808, 5150}, _STAMPS)
+    assert len(handed) == 1, "a successful launch was handed to `stop`"
+
 
 def test_a_process_query_lost_after_ready_is_refused_by_name(monkeypatch, tmp_path):
     cfg = cfg_for(tmp_path)
-    run = _ScriptedLaunch(monkeypatch, tables=[{}, None])
+    run = _ScriptedLaunch(monkeypatch, tables=[{}, None, {}, dict(_STAMPS)])
 
     with pytest.raises(session_mod.SessionError) as e:
         session_mod.launch(cfg, "server_client")
@@ -956,6 +969,11 @@ def test_a_process_query_lost_after_ready_is_refused_by_name(monkeypatch, tmp_pa
         "launch refuses while any tModLoader is running."
     )
     assert run.pid_queries == [cfg, cfg]
+
+    # POSITIVE CONTROL: when the query answers after ready, the same call
+    # returns a session holding what it started.
+    sess = session_mod.launch(cfg, "server_client")
+    assert (sess.started, sess.stamps) == ({4808, 5150}, _STAMPS)
 
 
 # ---- readiness failure advice ------------------------------------------
