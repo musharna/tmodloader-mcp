@@ -265,3 +265,84 @@ def test_reads_a_real_file_off_disk(tmp_path):
 
     assert sorted(served.names) == sorted(WAS_HARDCODED)
     assert served.get("shot").takes_argument is True
+
+
+# --- regressions -------------------------------------------------------------
+
+
+def test_a_summary_holding_a_tab_is_taken_whole():
+    """The docstring's promise: the summary "may itself contain tabs and is
+    taken whole". The mod's `Register` strips only CR and LF from a summary, so
+    a tab survives into the published line and the parser used to keep only
+    the text before it."""
+    served = commands_mod.parse_published(
+        "shot\targ\tregion:\ttopleft, topright\tor full\ndiag\tnoarg\tstate\n"
+    )
+
+    assert served.get("shot").summary == "region:\ttopleft, topright\tor full"
+    # Positive control: a tab-free summary on the next line is unaffected, and
+    # the extra tabs did not leak into the flag.
+    assert served.get("shot").takes_argument is True
+    assert served.get("diag").summary == "state"
+
+
+def test_a_list_deleted_between_the_check_and_the_read_is_missing(
+    tmp_path, monkeypatch
+):
+    """`<mod>-commands.txt` is one shared name, cleared by any session's launch.
+
+    If that clear lands after this side saw the file but before it read it, the
+    file is just as absent as if it had never been written - and the caller
+    (`commands` reports `responder: false`; anything else is "a version
+    mismatch, needs a human") has to hear absence, not a read error.
+    """
+    path = tmp_path / "biomancy-commands.txt"
+    path.write_text(PUBLISHED, encoding="utf-8")
+
+    real_read_text = type(path).read_text
+
+    def cleared_first(self, *args, **kwargs):
+        if self == path:
+            self.unlink(missing_ok=True)  # another session's launch, mid-read
+        return real_read_text(self, *args, **kwargs)
+
+    monkeypatch.setattr(type(path), "read_text", cleared_first)
+
+    with pytest.raises(commands_mod.CommandsMissing) as e:
+        commands_mod.read(path)
+
+    assert "not a timeout" in str(e.value)
+
+    # Positive control: undisturbed, the same path reads as the list it holds.
+    monkeypatch.setattr(type(path), "read_text", real_read_text)
+    path.write_text(PUBLISHED, encoding="utf-8")
+    assert len(commands_mod.read(path)) == 12
+
+
+def test_a_list_that_exists_but_cannot_be_read_is_an_error_not_absence(
+    tmp_path, monkeypatch
+):
+    """The other side of the line above: a file that is THERE and refuses to be
+    read (permissions, a lock) is not "no responder"."""
+    path = tmp_path / "biomancy-commands.txt"
+    path.write_text(PUBLISHED, encoding="utf-8")
+
+    real_read_text = type(path).read_text
+
+    def refused(self, *args, **kwargs):
+        if self == path:
+            raise PermissionError(13, "Permission denied", str(self))
+        return real_read_text(self, *args, **kwargs)
+
+    monkeypatch.setattr(type(path), "read_text", refused)
+
+    with pytest.raises(commands_mod.CommandsError) as e:
+        commands_mod.read(path)
+
+    assert not isinstance(e.value, commands_mod.CommandsMissing)
+    assert "could not read" in str(e.value)
+    assert isinstance(e.value.__cause__, PermissionError)
+
+    # Positive control: the same file reads once the refusal is gone.
+    monkeypatch.setattr(type(path), "read_text", real_read_text)
+    assert len(commands_mod.read(path)) == 12
