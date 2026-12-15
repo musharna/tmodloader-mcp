@@ -19,6 +19,14 @@ keeping, not because they broke a released API.
   `UnicodeEncodeError`. The token now hashes the bytes the mod's .NET
   encoder writes for that name (U+FFFD for each unpaired surrogate), so the
   harness and the mod still name the same files (#126).
+- **A character name containing `İ` (U+0130), or made only of U+001C-U+001F
+  and spaces, now gets the same file token the mod uses.** The harness
+  lowercased and trimmed with Python's rules where the mod uses .NET's: `İlker`
+  was `i-lker-34de` here and `lker-34de` in the mod, so every request waited
+  on a file the mod never wrote. The trigger payload check uses the same .NET
+  rules, so a target ending in U+001F is no longer refused as malformed.
+- A heartbeat path the OS refuses to stat (for example a name longer than the
+  filesystem allows) is now reported as not live instead of raising `OSError`.
 
 ## [0.8.0] - 2026-11-19
 

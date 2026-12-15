@@ -65,6 +65,28 @@ namespace Responder.Tests
 			Assert.Equal("bob-1a4d", DevArtifacts.PlayerToken("Bob\ud83d\ude00"));
 		}
 
+		/// <summary>
+		/// Where .NET's string rules and Python's differ, this side's are the
+		/// ones that name the files, so the harness has to follow them. The same
+		/// table is tests/test_player_token.py DOTNET_RULE_VECTORS. U+001C-U+001F
+		/// are not char.IsWhiteSpace (Python's isspace says they are), and the
+		/// invariant culture leaves U+0130 uppercase where Python's lower()
+		/// writes an ASCII 'i' plus a combining dot.
+		/// </summary>
+		[Fact]
+		public void DotNetsWhitespaceAndCasingDecideTheToken() {
+			Assert.Equal("player-ad1e", DevArtifacts.PlayerToken("\u001f"));
+			Assert.Equal("player-0398", DevArtifacts.PlayerToken("\u001c"));
+			Assert.Equal("player-5939", DevArtifacts.PlayerToken(" \u001e "));
+			Assert.Equal("bob-533f", DevArtifacts.PlayerToken("bob\u001f"));
+			Assert.Equal("lker-34de", DevArtifacts.PlayerToken("\u0130lker"));
+			Assert.Equal("x-y-7c18", DevArtifacts.PlayerToken("x\u0130y"));
+			// Positive controls: the Kelvin sign lowers to ASCII k on both
+			// sides, and real whitespace is still no character.
+			Assert.Equal("kelvin-104e", DevArtifacts.PlayerToken("\u212aelvin"));
+			Assert.Null(DevArtifacts.PlayerToken("\t\u3000\u00a0\n"));
+		}
+
 		[Theory]
 		[InlineData(null)]
 		[InlineData("")]

@@ -86,6 +86,41 @@ def test_no_character_yet_has_no_token(empty):
     assert player_token(empty) is None
 
 
+# Where Python's string rules and .NET's differ, the token must follow .NET's:
+# the mod writes under ITS spelling. Each expected value was produced by the
+# real `DevArtifacts.PlayerToken` on .NET 8 with ICU, and the same table is
+# asserted there in `PlayerTokenTests.DotNetsWhitespaceAndCasingDecideTheToken`.
+#
+# Python's `str.isspace` counts U+001C-U+001F as whitespace and .NET's
+# `char.IsWhiteSpace` does not, so a name of only those was "no character" here
+# and a named character to the mod. Python's `str.lower` turns U+0130 (Turkish
+# dotted capital I) into `i` plus a combining dot, and .NET's invariant casing
+# leaves it alone, so the slug of `İlker` gained an `i-` the mod never writes.
+DOTNET_RULE_VECTORS = [
+    ("\x1f", "player-ad1e"),
+    ("\x1c", "player-0398"),
+    (" \x1e ", "player-5939"),
+    ("bob\x1f", "bob-533f"),
+    ("\u0130lker", "lker-34de"),
+    ("x\u0130y", "x-y-7c18"),
+]
+
+
+@pytest.mark.parametrize("name,expected", DOTNET_RULE_VECTORS)
+def test_the_token_follows_dotnets_whitespace_and_casing(name, expected):
+    assert player_token(name) == expected
+
+
+def test_dotnet_rules_leave_the_cases_both_sides_already_agreed_on_alone():
+    # Positive control: the KELVIN SIGN lowers to ASCII `k` in both languages,
+    # .NET's real whitespace still means "no character", and the plain vectors
+    # are unchanged.
+    assert player_token("\u212aelvin") == "kelvin-104e"
+    assert player_token("\t\u3000\xa0\n") is None
+    for name, expected in VECTORS:
+        assert player_token(name) == expected
+
+
 def test_the_digest_survives_a_host_that_refuses_md5_for_security(monkeypatch):
     # On a FIPS-mode host OpenSSL refuses MD5 unless the caller says it is not
     # for security; `usedforsecurity=False` is the only thing that lets the token
