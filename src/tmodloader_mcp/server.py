@@ -179,9 +179,23 @@ def _surfaces_refusals(tool):
     return surfaced
 
 
+#: `_cfg` is process-global work and the PROMPTS reach it too. A prompt is not
+#: a tool, so it does not take `_ONE_AT_A_TIME`, and the SDK runs a sync prompt
+#: in a worker thread exactly as it runs a tool. `config.check` writes a link
+#: probe into the save directory under a name unique per process, not per
+#: thread, and memoises the verdict: two checks at once deleted each other's
+#: probe, and "cannot support an exclusive claim" was cached for the life of
+#: the process, refusing every tool after it. A lock of its own rather than
+#: `_ONE_AT_A_TIME` on the prompts, because `diagnose_silence` is read while
+#: something is wrong - a `launch` waiting out its timeout included - and must
+#: not wait five minutes behind it.
+_CONFIG_LOCK = threading.Lock()
+
+
 def _cfg() -> config_mod.Config:
-    cfg = config_mod.load()
-    problems = config_mod.check(cfg)
+    with _CONFIG_LOCK:
+        cfg = config_mod.load()
+        problems = config_mod.check(cfg)
     if problems:
         raise RuntimeError("configuration is unusable:\n  - " + "\n  - ".join(problems))
     return cfg

@@ -19,6 +19,13 @@ keeping, not because they broke a released API.
   `UnicodeEncodeError`. The token now hashes the bytes the mod's .NET
   encoder writes for that name (U+FFFD for each unpaired surrogate), so the
   harness and the mod still name the same files (#126).
+- **Rendering a prompt while a tool runs can no longer leave every tool
+  refusing.** The `diagnose_silence` and `start_a_session` prompts checked the
+  configuration outside the lock the tools share, so on a fresh server a prompt
+  and a tool could run the save directory's link probe at the same moment,
+  delete each other's probe file, and cache "cannot support an exclusive claim"
+  for the life of the process. Every tool then answered "configuration is
+  unusable" until the server was restarted. The check now runs one at a time.
 
 ## [0.8.0] - 2026-11-19
 
