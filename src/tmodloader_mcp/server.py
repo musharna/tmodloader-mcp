@@ -1474,11 +1474,16 @@ def api_search(query: str, kind: str | None = None, limit: int = 40) -> ApiSearc
     cfg = _cfg()
     members = api_mod.parse(api_mod.ensure_index(cfg).read_text())
     found = api_mod.search(members, query, kind=kind, limit=limit)
+    # Whether anything was LEFT OUT, which needs the count of every match. It
+    # was `len(found) == limit`, and that is the limit being reached: a search
+    # whose matches fit it exactly said some were cut, and raising the limit
+    # brought back the same list. `search` stays the one reading of `limit`.
+    matching = len(api_mod.search(members, query, kind=kind, limit=len(members)))
 
     return ApiSearchOut(
         matches=[ApiMemberOut(path=m.path, kind=m.kind, type=m.type) for m in found],
         indexed=len(members),
-        truncated=len(found) == limit,
+        truncated=len(found) < matching,
     )
 
 

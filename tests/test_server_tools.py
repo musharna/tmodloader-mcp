@@ -127,3 +127,67 @@ def test_the_configuration_is_never_checked_by_two_calls_at_once(
     # never started.
     assert set(answers) == {first, second}
     assert all(answers.values())
+
+
+# ---- api_search ---------------------------------------------------------
+
+
+def _index(tmp_path: Path, monkeypatch, lines: list[str]) -> None:
+    index = tmp_path / "index.tsv"
+    index.write_bytes(("\n".join(lines) + "\n").encode("utf-8"))
+    monkeypatch.setattr(server_mod.api_mod, "ensure_index", lambda _cfg: index)
+
+
+@pytest.mark.parametrize(
+    ("matching", "limit", "returned", "truncated"),
+    [
+        # The boundary: every match fits. SEEN TO FAIL (reported True).
+        (3, 3, 3, False),
+        # Nothing matched and nothing was asked for. SEEN TO FAIL (True).
+        (0, 0, 0, False),
+        # POSITIVE CONTROLS: something really was left out.
+        (4, 3, 3, True),
+        (2, 0, 0, True),
+        (1, 1, 1, False),
+        (2, 40, 2, False),
+        (0, 40, 0, False),
+    ],
+)
+def test_truncated_says_matches_were_left_out_not_that_the_limit_was_reached(
+    cfg, tmp_path, monkeypatch, matching, limit, returned, truncated
+):
+    """`truncated` was `len(found) == limit`. A search whose matches fit the
+    limit exactly said it had cut some, and a caller who raised the limit got
+    the same list back."""
+    rows = [f"Terraria.Main.rain{i}\tfield\tSystem.Int32" for i in range(matching)]
+    rows += ["Terraria.Player.statLife\tfield\tSystem.Int32"]
+    _index(tmp_path, monkeypatch, rows)
+
+    out = server_mod.api_search("rain", limit=limit)
+
+    assert len(out["matches"]) == returned
+    assert out["truncated"] is truncated
+    assert out["indexed"] == matching + 1
+
+
+@pytest.mark.parametrize(
+    ("matching", "limit"),
+    [(n, k) for n in range(6) for k in range(7)],
+)
+def test_the_search_returns_the_best_min_n_k_and_flags_exactly_the_rest(
+    cfg, tmp_path, monkeypatch, matching, limit
+):
+    """The invariant behind the table above, over every small case: the answer
+    holds `min(matches, limit)` members, best first, and `truncated` is True
+    exactly when more matched than came back."""
+    rows = [
+        f"Terraria.Main.rain{'x' * i}\tfield\tSystem.Int32" for i in range(matching)
+    ]
+    _index(tmp_path, monkeypatch, rows)
+
+    out = server_mod.api_search("rain", limit=limit)
+
+    paths = [m["path"] for m in out["matches"]]
+    assert len(paths) == min(matching, limit)
+    assert paths == sorted(paths, key=len)  # shallowest first at one rank
+    assert out["truncated"] is (matching > limit)

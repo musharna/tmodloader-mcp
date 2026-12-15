@@ -26,6 +26,10 @@ keeping, not because they broke a released API.
   delete each other's probe file, and cache "cannot support an exclusive claim"
   for the life of the process. Every tool then answered "configuration is
   unusable" until the server was restarted. The check now runs one at a time.
+- `api_search` reported `truncated: true` whenever the number of matches
+  equalled `limit`, including when every match had been returned (and for
+  `limit=0` with no matches at all). It is now true only when matches were
+  left out.
 
 ## [0.8.0] - 2026-11-19
 
