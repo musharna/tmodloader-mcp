@@ -1472,7 +1472,9 @@ def api_search(query: str, kind: str | None = None, limit: int = 40) -> ApiSearc
     says so, rather than answering from a stale or absent index.
     """
     cfg = _cfg()
-    members = api_mod.parse(api_mod.ensure_index(cfg).read_text())
+    # UTF-8, not the locale's: `tools/ApiIndex` writes it with .NET's
+    # `File.WriteAllText`, which is UTF-8 whatever this process's locale says.
+    members = api_mod.parse(api_mod.ensure_index(cfg).read_text(encoding="utf-8"))
     found = api_mod.search(members, query, kind=kind, limit=limit)
     # Whether anything was LEFT OUT, which needs the count of every match. It
     # was `len(found) == limit`, and that is the limit being reached: a search

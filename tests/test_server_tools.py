@@ -12,6 +12,10 @@ Each regression test names the defect it was seen to fail on.
 
 from __future__ import annotations
 
+import os
+import subprocess
+import sys
+import textwrap
 import threading
 from pathlib import Path
 
@@ -191,3 +195,70 @@ def test_the_search_returns_the_best_min_n_k_and_flags_exactly_the_rest(
     assert len(paths) == min(matching, limit)
     assert paths == sorted(paths, key=len)  # shallowest first at one rank
     assert out["truncated"] is (matching > limit)
+
+
+_DECODE_UNDER_ASCII_LOCALE = textwrap.dedent(
+    """
+    import sys
+    from pathlib import Path
+    from tmodloader_mcp import server
+
+    index = Path(sys.argv[1])
+    server._cfg = lambda: object()
+    server.api_mod.ensure_index = lambda cfg: index
+    found = server.api_search.__wrapped__.__wrapped__("caf")
+    print(found["matches"][0]["path"])
+    """
+)
+
+
+def test_the_index_is_read_as_the_utf8_the_indexer_writes_whatever_the_locale(
+    tmp_path,
+):
+    """SEEN TO FAIL on the unfixed code with UnicodeDecodeError ('ascii').
+
+    The index is written by `tools/ApiIndex` with .NET's `File.WriteAllText`,
+    which is UTF-8. It was read back with `read_text()` and no encoding, so
+    with the locale's: under a C locale with coercion and UTF-8 mode off -
+    which is a real child-process environment, not a hypothetical one - one
+    non-ASCII byte anywhere in 36,000 lines refused every search.
+
+    A real interpreter, because the encoding is chosen when the process
+    starts and nothing inside a running one can stand in for that.
+    """
+    index = tmp_path / "index.tsv"
+    index.write_bytes("Terraria.Main.café\tfield\tSystem.Int32\n".encode())
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("LC_", "LANG"))}
+    env.update(LC_ALL="C", PYTHONCOERCECLOCALE="0", PYTHONUTF8="0")
+    # The child's STDOUT is not under test, only its file reads, and an ASCII
+    # stdout cannot print the answer this checks for.
+    env["PYTHONIOENCODING"] = "utf-8"
+
+    probe = subprocess.run(
+        [
+            sys.executable,
+            "-X",
+            "utf8=0",
+            "-c",
+            "import locale; print(locale.getencoding())",
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    # The precondition, or this test proves nothing: the child's locale really
+    # cannot decode UTF-8.
+    assert "utf" not in probe.stdout.lower(), probe.stdout
+
+    got = subprocess.run(
+        [sys.executable, "-X", "utf8=0", "-c", _DECODE_UNDER_ASCII_LOCALE, str(index)],
+        env=env,
+        capture_output=True,
+        check=False,
+    )
+
+    assert got.returncode == 0, got.stderr.decode(errors="replace")
+    # POSITIVE CONTROL: not merely "did not crash" - the non-ASCII member is
+    # found, spelled as the indexer wrote it.
+    assert got.stdout.decode("utf-8").strip() == "Terraria.Main.café"

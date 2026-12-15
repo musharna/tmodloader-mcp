@@ -30,6 +30,10 @@ keeping, not because they broke a released API.
   equalled `limit`, including when every match had been returned (and for
   `limit=0` with no matches at all). It is now true only when matches were
   left out.
+- `api_search` read its index with the locale's encoding, though the indexer
+  writes UTF-8, so a server started under a non-UTF-8 locale (for example
+  `LC_ALL=C` with locale coercion off) refused every search once the index held
+  one non-ASCII character. It is read as UTF-8 now.
 
 ## [0.8.0] - 2026-11-19
 
