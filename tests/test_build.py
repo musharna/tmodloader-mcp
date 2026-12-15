@@ -183,3 +183,152 @@ def test_a_count_int_cannot_read_does_not_crash_the_verdict(count):
     assert (
         build.interpret("Compilation finished with 1 errors and 2 warnings").errors == 1
     )
+
+
+# --- The real subprocess boundary -------------------------------------------
+#
+# Everything above either never spawns or replaces `subprocess.run` with a
+# fixture, so none of it can fail on how the module talks to a real process:
+# what it decodes, what it does when the executable cannot start, what argv it
+# hands over. These run a stand-in `dotnet.exe` - a shell script at the path the
+# real one lives at - through the real `subprocess.run`.
+
+
+def _install(root: Path, body: str) -> config_mod.Config:
+    """A tModLoader directory whose `dotnet/dotnet.exe` runs `body` under sh."""
+    exe = root / "dotnet" / "dotnet.exe"
+    exe.parent.mkdir(parents=True)
+    exe.write_text("#!/bin/sh\n" + body, encoding="utf-8")
+    exe.chmod(0o755)
+    return replace(_CFG, tml_dir=root)
+
+
+def test_output_that_is_not_utf8_is_read_rather_than_crashing_the_build(tmp_path):
+    """THE ONE THAT REPORTED A GOOD BUILD AS A CRASH.
+
+    tModLoader runs as a Windows process, whose console output is in the
+    console's code page, not UTF-8: a mod or folder name with an accent arrives
+    as a byte like 0xE9. `text=True` decoded with the strict locale codec and
+    raised `UnicodeDecodeError` out of `build` - after a build that had
+    succeeded - so the tool reported a codec error instead of the verdict.
+    """
+    cfg = _install(
+        tmp_path,
+        r"printf 'Building: Caf\351\r\n'"
+        "\n"
+        r"printf 'Compilation finished with 0 errors and 2 warnings\r\n'"
+        "\n",
+    )
+
+    got = build.build(cfg)
+
+    assert got.ok
+    assert (got.errors, got.warnings) == (0, 2)
+    assert "Caf\ufffd" in got.output  # the bad byte is replaced, not dropped
+
+    # Positive control: through the same real path, a failed compile reported
+    # on stdout and a refusal on stderr are both still read as what they are.
+    cfg = _install(
+        tmp_path / "failing",
+        r"printf 'Compilation finished with 3 errors and 0 warnings\n'"
+        "\n"
+        r"printf 'Mod Build error TML003: close tModLoader\n' >&2"
+        "\n"
+        "exit 1\n",
+    )
+    got = build.build(cfg)
+    assert not got.ok
+    assert got.errors == 3
+    assert got.game_was_open
+
+
+def test_the_build_command_line_is_the_one_tmodloader_expects(tmp_path):
+    """The argv and working directory, as a real process receives them.
+
+    `tModLoader.dll` is named relative to the install, so the cwd is part of
+    the command; the Windows source path goes over as ONE argument, spaces and
+    all, never through a shell.
+    """
+    seen = tmp_path / "seen.txt"
+    cfg = _install(
+        tmp_path / "tml",
+        f'pwd > "{seen}"\n'
+        f'for a in "$@"; do printf "[%s]\\n" "$a" >> "{seen}"; done\n'
+        "echo 'Compilation finished with 0 errors and 0 warnings'\n",
+    )
+    cfg = replace(cfg, mod_source_win=r"C:\My Mods\Yours; echo pwned")
+
+    assert build.build(cfg).ok
+    assert seen.read_text(encoding="utf-8").splitlines() == [
+        str(tmp_path / "tml"),
+        "[tModLoader.dll]",
+        "[-server]",
+        "[-build]",
+        r"[C:\My Mods\Yours; echo pwned]",
+    ]
+
+
+@pytest.mark.parametrize("make", ["missing", "not-executable", "not-a-program"])
+def test_a_dotnet_that_cannot_start_is_a_refusal_naming_it(tmp_path, make):
+    """THE ONE MCP SWALLOWED.
+
+    A tModLoader install that has never been launched has no `dotnet/` yet,
+    and `config.check` only looks for `tModLoader.dll`. `subprocess.run` then
+    raised `FileNotFoundError` (or `PermissionError`, or `OSError: Exec format
+    error` with WSL interop off) - none of which the server surfaces as a
+    refusal, so the caller read "Error executing tool build_mod" and nothing
+    about which file was missing.
+    """
+    exe = tmp_path / "dotnet" / "dotnet.exe"
+    if make != "missing":
+        exe.parent.mkdir(parents=True)
+        exe.write_bytes(b"\x00\x01 not an executable format\n")
+        exe.chmod(0o644 if make == "not-executable" else 0o755)
+    cfg = replace(_CFG, tml_dir=tmp_path)
+
+    with pytest.raises(config_mod.ConfigError) as e:
+        build.build(cfg)
+
+    assert str(exe) in str(e.value)
+    assert isinstance(e.value.__cause__, OSError)
+
+    # Positive control: the same install with a runnable dotnet builds.
+    if exe.exists():
+        exe.unlink()
+    assert build.build(
+        _install(tmp_path / "good", "echo 'Compilation finished with 0 errors'\n")
+    ).ok
+
+
+@pytest.mark.parametrize(
+    "timeout", [float("inf"), float("-inf"), float("nan")], ids=str
+)
+def test_a_timeout_that_is_not_a_number_of_seconds_is_refused_before_spawning(
+    monkeypatch, timeout
+):
+    """`subprocess.run` cannot honour these, and found out after spawning.
+
+    Infinity raised `OverflowError` and NaN `ValueError("cannot convert float
+    NaN to integer")` from inside `communicate`, with the build already started
+    and then killed - an `OverflowError` the server does not surface at all,
+    and in both cases a message about integer conversion, not the timeout.
+    """
+    ran = []
+    monkeypatch.setattr(
+        build.subprocess,
+        "run",
+        lambda *a, **k: (
+            ran.append(k["timeout"])
+            or subprocess.CompletedProcess(
+                a[0], 0, "Compilation finished with 0 errors and 0 warnings\n", ""
+            )
+        ),
+    )
+
+    with pytest.raises(ValueError, match="timeout"):
+        build.build(_CFG, timeout=timeout)
+    assert ran == []
+
+    # Positive control: a finite timeout reaches the process unchanged.
+    assert build.build(_CFG, timeout=12.5).ok
+    assert ran == [12.5]

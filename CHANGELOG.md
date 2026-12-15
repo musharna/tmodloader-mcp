@@ -19,6 +19,17 @@ keeping, not because they broke a released API.
   `UnicodeEncodeError`. The token now hashes the bytes the mod's .NET
   encoder writes for that name (U+FFFD for each unpaired surrogate), so the
   harness and the mod still name the same files (#126).
+- **`build_mod` and `restart` no longer turn a finished build into a codec
+  error.** tModLoader's output is decoded as UTF-8 with replacement, so a
+  byte from a Windows code page (an accented mod or folder name) no longer
+  raises `UnicodeDecodeError` after the build has completed.
+- **A `dotnet.exe` that cannot start is reported, naming the file.** A
+  missing, non-executable or unrunnable `dotnet/dotnet.exe` raised an
+  `OSError` that the server does not surface, so the caller saw only "Error
+  executing tool build_mod"; it is now a configuration refusal with the path.
+- **A build timeout of infinity or NaN is refused before anything starts**,
+  instead of spawning the build and failing inside `subprocess` with an
+  integer-conversion error.
 
 ## [0.8.0] - 2026-11-19
 
