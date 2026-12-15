@@ -25,6 +25,12 @@ keeping, not because they broke a released API.
   (a full disk fails on the write, not the open), the file
   `.tmodloader-mcp-claimprobe-<pid>` was left behind. It is now removed
   whichever step fails.
+- **`TMODLOADER_MOD_SOURCE_WIN` is compared the way Windows compares
+  paths.** Written with forward slashes (`C:/Mods/Yours`), doubled
+  separators or a `.`/`..` step, it was reported as naming a different
+  directory from `TMODLOADER_MOD_SOURCE`, and that report stops every tool.
+  The reverse also happened: `Straße` and `STRASSE`, two directories on
+  NTFS, were called one, so a real mismatch went unreported.
 
 ## [0.8.0] - 2026-11-19
 

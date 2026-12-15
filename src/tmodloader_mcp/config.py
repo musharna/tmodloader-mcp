@@ -24,6 +24,7 @@ what made them disagree quietly: see `load`.
 from __future__ import annotations
 
 import contextlib
+import ntpath
 import os
 import re
 from dataclasses import dataclass
@@ -565,5 +566,34 @@ def _windows_source_problems(cfg: Config) -> list[str]:
 
 
 def _same_windows_path(left: str, right: str) -> bool:
-    """Windows path equality, near enough: case-insensitive, trailing `\\` moot."""
-    return left.rstrip("\\").casefold() == right.rstrip("\\").casefold()
+    """Whether Windows reads two spellings as one directory, near enough.
+
+    Lexically, as Windows itself resolves a path: `/` is a separator, doubled
+    separators, `.` and `..` collapse, and a trailing separator is moot. That
+    is `ntpath.normpath`, and without it `C:/Mods/Yours` - a common way to
+    write the path - was reported as naming a second directory, which stops
+    every tool.
+
+    Case-insensitive THE WAY NTFS IS, not the way `str.casefold` is. NTFS
+    compares names through an upcase table mapping each UTF-16 unit to exactly
+    one unit, so `ß` can never equal `SS`: `Straße` and `STRASSE` are two
+    directories. `casefold` called them one, which hid exactly the mismatch
+    this check exists to report.
+    """
+    return _ntfs_name(ntpath.normpath(left)) == _ntfs_name(ntpath.normpath(right))
+
+
+def _ntfs_name(path: str) -> str:
+    """`path` upper-cased one-for-one, the only mapping NTFS's upcase table has.
+
+    A character whose uppercase is several characters (`ß` -> `SS`, `ﬁ` ->
+    `FI`), or that lies outside the 16-bit range the table covers, is left as
+    it is, because NTFS leaves it as it is.
+    """
+    return "".join(
+        upper
+        if len(upper) == 1 and ord(char) <= 0xFFFF and ord(upper) <= 0xFFFF
+        else char
+        for char in path
+        for upper in (char.upper(),)
+    )

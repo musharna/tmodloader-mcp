@@ -732,3 +732,61 @@ def test_a_probe_write_that_fails_part_way_leaves_nothing_behind(tmp_path):
     config._claim_support.cache_clear()
     assert config._claim_support(str(save)) is None
     assert list(save.iterdir()) == []
+
+
+def _source_win_problems(source: str, source_win: str) -> list[str]:
+    cfg = config.load(
+        {
+            "TMODLOADER_SAVE_DIR": "/nowhere",
+            "TMODLOADER_MOD_SOURCE": source,
+            "TMODLOADER_MOD_SOURCE_WIN": source_win,
+        }
+    )
+    return config._windows_source_problems(cfg)
+
+
+@pytest.mark.parametrize(
+    "spelling",
+    [
+        "C:/Mods/Yours",  # Windows takes `/` as a separator
+        "C:\\Mods\\\\Yours",  # a doubled separator
+        "C:\\Mods\\.\\Yours",
+        "C:\\Mods\\Theirs\\..\\Yours",
+        "c:\\mods\\yours\\",  # the two the old comparison already handled
+    ],
+)
+def test_one_directory_spelled_another_windows_way_is_not_a_mismatch(spelling):
+    """A FALSE "THOSE NAME TWO DIRECTORIES" STOPS EVERY TOOL.
+
+    `check` runs on every call, so a mismatch it invents is a server that
+    refuses all work over a directory that is fine. `C:/Mods/Yours` is how
+    many people write a Windows path, Windows reads it as `C:\\Mods\\Yours`,
+    and so does tModLoader's `-build`; the comparison knew only case and a
+    trailing backslash.
+    """
+    assert _source_win_problems("/mnt/c/Mods/Yours", spelling) == []
+
+    # Negative control in the same test: a different directory, however it is
+    # spelled, is still reported.
+    assert _source_win_problems("/mnt/c/Mods/Yours", spelling.replace("ours", "ou"))
+
+
+def test_a_mismatch_hidden_by_unicode_case_folding_is_still_reported():
+    """NTFS IS CASE-INSENSITIVE BY A ONE-FOR-ONE TABLE, NOT BY CASE FOLDING.
+
+    Its upcase table maps each UTF-16 unit to exactly one unit, so it cannot
+    make `ß` equal `SS`: `Straße` and `STRASSE` are two directories side by
+    side. `str.casefold` maps `ß` to `ss`, so the comparison called them one,
+    and the check built to catch "every tool drives one mod while build_mod
+    compiles another" let exactly that through.
+    """
+    problems = _source_win_problems("/mnt/c/Mods/Straße", r"C:\Mods\STRASSE")
+    assert problems and "STRASSE" in problems[0], problems
+
+    ligature = _source_win_problems("/mnt/c/Mods/ﬁle", r"C:\Mods\file")
+    assert ligature, "U+FB01 and 'fi' are two names on NTFS"
+
+    # Positive control: ordinary case differences, accented letters included,
+    # are one name on Windows and must stay silent.
+    assert _source_win_problems("/mnt/c/Mods/Straße", r"C:\MODS\STRAßE") == []
+    assert _source_win_problems("/mnt/c/Mods/Éclair", r"C:\mods\éCLAIR") == []
