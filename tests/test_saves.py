@@ -1250,3 +1250,218 @@ def test_a_manifest_without_a_label_is_still_not_a_snapshot(tmp_path):
         json.dumps({"label": "other", "taken": 1.0, "files": [], "size": 0}),
     )
     assert saves.read(cfg, "labelled").label == "labelled"
+
+
+# ---- branches the suite did not reach ---------------------------------------
+
+
+def test_a_save_with_no_players_directory_snapshots_the_world_alone(tmp_path):
+    cfg = _cfg(tmp_path)
+    _populate(cfg)
+    shutil.rmtree(cfg.save_dir / "Players")
+
+    held = saves.take(cfg, "world-only", pids=_no_pids)
+
+    assert set(held.files) == {f"Worlds/{WORLD}.wld", f"Worlds/{WORLD}.twld"}
+
+
+def test_the_default_pid_probe_is_the_sessions(tmp_path, monkeypatch):
+    """`pids` defaults to `session._tml_pids`: a running game found there
+    refuses a snapshot, and none found lets it through."""
+    from tmodloader_mcp import session
+
+    cfg = _cfg(tmp_path)
+    _populate(cfg)
+    monkeypatch.setattr(session, "_tml_pids", lambda _cfg: {7})
+    with pytest.raises(saves.SaveError, match=r"pids \[7\]"):
+        saves.take(cfg, "first")
+
+    monkeypatch.setattr(session, "_tml_pids", lambda _cfg: set())
+    assert saves.take(cfg, "first").label == "first"
+
+
+def test_a_failed_first_take_leaves_nothing_behind(tmp_path, monkeypatch):
+    """With no earlier snapshot of the label there is nothing to put back,
+    and neither the staging copy nor a half-snapshot is left."""
+    cfg = _cfg(tmp_path)
+    _populate(cfg)
+    real_replace = Path.replace
+
+    def failing_swap(self, target):
+        if Path(target).name == "fresh":
+            raise OSError("resource busy")
+        return real_replace(self, target)
+
+    monkeypatch.setattr(Path, "replace", failing_swap)
+    with pytest.raises(saves.SaveError, match="could not take the snapshot 'fresh'"):
+        saves.take(cfg, "fresh", pids=_no_pids)
+    monkeypatch.undo()
+
+    root = saves.snapshot_root(cfg)
+    assert sorted(p.name for p in root.iterdir()) == []
+    assert saves.take(cfg, "fresh", pids=_no_pids).label == "fresh"
+
+
+def test_a_restore_record_with_an_unknown_state_is_refused(tmp_path):
+    cfg = _cfg(tmp_path)
+    _populate(cfg)
+    saves.take(cfg, "snap", pids=_no_pids)
+    _write_record(cfg, {"state": "halfway", "from": "snap", "undo": None})
+
+    with pytest.raises(saves.SaveError, match="unknown state"):
+        saves.restore(cfg, "snap", pids=_no_pids)
+
+    _write_record(cfg, {"state": "restored", "from": "snap", "undo": None})
+    assert saves.restore(cfg, "snap", pids=_no_pids).label == "snap"
+
+
+def test_a_restore_that_cannot_record_itself_moves_nothing(tmp_path):
+    """The "mixed" record is written before the first byte moves. If it
+    cannot be written, the restore refuses there, with the save untouched."""
+    cfg = _cfg(tmp_path)
+    _populate(cfg, world_body=b"world-snap")
+    saves.take(cfg, "snap", pids=_no_pids)
+    _populate(cfg, world_body=b"world-PLAYED")
+    blocker = saves.snapshot_root(cfg) / f".{saves.RESTORE_STATE}.partial"
+    blocker.mkdir()
+
+    with pytest.raises(saves.SaveError, match="could not record the restore"):
+        saves.restore(cfg, "snap", pids=_no_pids)
+    assert _live_world(cfg) == b"world-PLAYED"
+
+    blocker.rmdir()
+    saves.restore(cfg, "snap", pids=_no_pids)
+    assert _live_world(cfg) == b"world-snap"
+
+
+def test_a_last_restore_whose_snapshot_lost_a_file_does_not_latch(tmp_path):
+    """The "unchanged" latch compares the save with the snapshot the last
+    restore put back. If that snapshot can no longer be read whole, the save
+    is not provably held there, so a fresh undo is taken of it."""
+    cfg = _cfg(tmp_path)
+    _populate(cfg, world_body=b"world-X")
+    saves.take(cfg, "X", pids=_no_pids)
+    _populate(cfg, world_body=b"world-Y")
+    saves.take(cfg, "Y", pids=_no_pids)
+    saves.restore(cfg, "X", pids=_no_pids)
+    (saves.snapshot_root(cfg) / "X" / "Worlds" / f"{WORLD}.twld").unlink()
+
+    put = saves.restore(cfg, "Y", pids=_no_pids)
+
+    assert put.undo == saves.BEFORE_RESTORE and put.undo_kept is None
+    assert _undo_world(cfg) == b"world-X"
+
+
+def test_a_comparison_that_fails_refuses_rather_than_guesses(tmp_path, monkeypatch):
+    """Restoring the undo is safe only if nothing on disk is lost by it. A
+    comparison that cannot be made is not evidence either way."""
+    cfg = _cfg(tmp_path)
+    _populate(cfg, world_body=b"world-snap")
+    saves.take(cfg, "snap", pids=_no_pids)
+    _populate(cfg, world_body=b"world-ORIGINAL")
+    saves.restore(cfg, "snap", pids=_no_pids)
+
+    def unreadable(*_args, **_kwargs):
+        raise PermissionError(13, "locked")
+
+    monkeypatch.setattr(saves.filecmp, "cmp", unreadable)
+    with pytest.raises(saves.SaveError, match="could not compare"):
+        saves.restore(cfg, saves.BEFORE_RESTORE, pids=_no_pids)
+    assert _live_world(cfg) == b"world-snap"
+    monkeypatch.undo()
+
+    saves.restore(cfg, saves.BEFORE_RESTORE, pids=_no_pids)
+    assert _live_world(cfg) == b"world-ORIGINAL"
+
+
+@pytest.mark.parametrize("through", ["undo", "from"])
+def test_a_record_from_before_worlds_were_recorded_finds_its_world(
+    tmp_path, monkeypatch, through
+):
+    """A "mixed" record with no `world` key reads the world from its undo,
+    then from the snapshot it restored, and still guards that world's
+    original against a restore of another world."""
+    cfg = _cfg(tmp_path)
+    _two_worlds(cfg)
+    saves.take(cfg, "snapA", pids=_no_pids)
+    saves.take(cfg, "snapB", pids=_no_pids, world="Launched")
+    _fail_partway(cfg, "snapA", monkeypatch)
+    record = saves.snapshot_root(cfg) / saves.RESTORE_STATE
+    legacy = json.loads(record.read_text())
+    del legacy["world"]
+    if through == "from":
+        # The undo is unreadable, so only the snapshot it restored is left
+        # to say which world this was.
+        (saves.snapshot_root(cfg) / saves.BEFORE_RESTORE / saves.MANIFEST).unlink()
+        legacy["undo"] = None
+    record.write_text(json.dumps(legacy))
+
+    if through == "undo":
+        with pytest.raises(saves.SaveError, match=WORLD):
+            saves.restore(cfg, "snapB", pids=_no_pids)
+    else:
+        # No original to protect: the other world restores with its own undo.
+        put = saves.restore(cfg, "snapB", pids=_no_pids)
+        assert put.undo == saves.BEFORE_RESTORE and put.undo_kept is None
+
+    # POSITIVE CONTROL: the stuck world's own retry goes through.
+    put = saves.restore(cfg, "snapA", pids=_no_pids)
+    assert put.label == "snapA"
+
+
+def test_a_stuck_restore_of_another_world_with_no_undo_does_not_block(tmp_path):
+    """The record is about another world but holds no original to protect,
+    so this world's restore takes its own undo as usual."""
+    cfg = _cfg(tmp_path)
+    _populate(cfg, world_body=b"world-snap")
+    saves.take(cfg, "snap", pids=_no_pids)
+    _populate(cfg, world_body=b"world-PLAYED")
+    _write_record(
+        cfg, {"state": "mixed", "from": "gone", "undo": None, "world": "Elsewhere"}
+    )
+
+    put = saves.restore(cfg, "snap", pids=_no_pids)
+
+    assert put.undo == saves.BEFORE_RESTORE and put.undo_kept is None
+    assert _undo_world(cfg) == b"world-PLAYED"
+
+
+def test_a_file_the_restore_cannot_remove_is_reported(tmp_path, monkeypatch):
+    """The snapshot predates the `.twld`, so the restore removes it; a lock
+    on it is a SaveError naming the file, and the retry finishes the job."""
+    cfg = _cfg(tmp_path)
+    (cfg.save_dir / "Worlds" / f"{WORLD}.wld").write_bytes(b"world-snap")
+    saves.take(cfg, "vanilla", pids=_no_pids)
+    _populate(cfg, world_body=b"world-PLAYED")
+    twld = cfg.save_dir / "Worlds" / f"{WORLD}.twld"
+    real_unlink = Path.unlink
+
+    def locked(self, *args, **kwargs):
+        if self == twld:
+            raise PermissionError(13, "locked")
+        return real_unlink(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "unlink", locked)
+    with pytest.raises(saves.SaveError, match=rf"could not\s+remove Worlds/{WORLD}"):
+        saves.restore(cfg, "vanilla", pids=_no_pids)
+    monkeypatch.undo()
+    assert saves.restore_state(cfg)["state"] == "mixed"
+
+    put = saves.restore(cfg, "vanilla", pids=_no_pids)
+    assert f"Worlds/{WORLD}.twld" in put.removed and not twld.exists()
+
+
+def test_a_record_naming_no_world_anywhere_is_taken_as_this_worlds(tmp_path):
+    """A legacy record whose undo and snapshot are both gone says nothing of
+    its world. It is then read as this world's, and with no original left to
+    protect the restore takes its own undo."""
+    cfg = _cfg(tmp_path)
+    _populate(cfg, world_body=b"world-snap")
+    saves.take(cfg, "snap", pids=_no_pids)
+    _populate(cfg, world_body=b"world-PLAYED")
+    _write_record(cfg, {"state": "mixed", "from": "gone", "undo": None})
+
+    put = saves.restore(cfg, "snap", pids=_no_pids)
+
+    assert put.undo == saves.BEFORE_RESTORE and put.undo_kept is None
+    assert _undo_world(cfg) == b"world-PLAYED"
