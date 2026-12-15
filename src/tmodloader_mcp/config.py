@@ -338,12 +338,16 @@ def _claim_support(save_dir: str) -> str | None:
     stem = f".tmodloader-mcp-claimprobe-{os.getpid()}"
     source = Path(save_dir) / stem
     target = Path(save_dir) / f"{stem}.claim"
+    # The write is INSIDE the cleanup's scope, not before it. A full disk does
+    # not refuse the `open`: the empty file is created first and the failure
+    # arrives on the write or the flush at close, so a write that raised has
+    # usually already left `source` behind in the user's save directory.
     try:
-        source.write_text("probe")
-    except OSError as failed:
-        raise _ProbeWriteFailed(failed.errno, failed.strerror) from failed
+        try:
+            source.write_text("probe")
+        except OSError as failed:
+            raise _ProbeWriteFailed(failed.errno, failed.strerror) from failed
 
-    try:
         try:
             os.link(source, target)
         except FileExistsError:

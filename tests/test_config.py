@@ -7,6 +7,8 @@ that RESOLVES, passes every check, and drives the wrong thing.
 from __future__ import annotations
 
 import errno
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -675,3 +677,58 @@ def test_the_platform_check_is_silent_when_the_tools_are_there(tmp_path):
     env.update(windows_tools(tmp_path))
 
     assert config.check(config.load(env)) == []
+
+
+# --- review 2026-12-15: edges the module got wrong --------------------------
+
+
+def test_a_probe_write_that_fails_part_way_leaves_nothing_behind(tmp_path):
+    """A WRITE THAT FAILS AFTER `open` HAS ALREADY CREATED THE FILE.
+
+    A full disk does not refuse `open(..., "w")`: the empty file is created,
+    and the failure arrives on the write or the flush at close. The probe's
+    cleanup only covered what came AFTER the write, so that failure left
+    `.tmodloader-mcp-claimprobe-<pid>` in the user's save directory - one
+    more per server process, on exactly the disk that had no room.
+
+    Driven for real, not by a stand-in `write_text`: a file-size limit of zero
+    makes the kernel create the file and then refuse the first byte with
+    EFBIG, the same create-then-fail shape ENOSPC has. In a child process so
+    the limit cannot touch this one.
+    """
+    save = tmp_path / "save"
+    save.mkdir()
+    script = (
+        "import resource, signal, sys\n"
+        "from tmodloader_mcp import config\n"
+        "signal.signal(signal.SIGXFSZ, signal.SIG_IGN)\n"
+        "_, hard = resource.getrlimit(resource.RLIMIT_FSIZE)\n"
+        "resource.setrlimit(resource.RLIMIT_FSIZE, (0, hard))\n"
+        "try:\n"
+        "    config._claim_support(sys.argv[1])\n"
+        "except config._ProbeWriteFailed as failed:\n"
+        "    print('write-failed', failed.errno)\n"
+        "else:\n"
+        "    print('no-failure')\n"
+    )
+
+    ran = subprocess.run(
+        [sys.executable, "-c", script, str(save)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert ran.returncode == 0, ran.stderr
+    # The failure really happened, and as the write failure it is - not as a
+    # link verdict, and not as an unhandled exception.
+    assert ran.stdout.split() == ["write-failed", str(errno.EFBIG)], ran.stdout
+    assert sorted(p.name for p in save.iterdir()) == [], (
+        f"probe litter left by a failed write: {list(save.iterdir())}"
+    )
+
+    # Positive control, same directory: with room to write, the probe passes
+    # and still cleans up after itself.
+    config._claim_support.cache_clear()
+    assert config._claim_support(str(save)) is None
+    assert list(save.iterdir()) == []

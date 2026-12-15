@@ -19,6 +19,12 @@ keeping, not because they broke a released API.
   `UnicodeEncodeError`. The token now hashes the bytes the mod's .NET
   encoder writes for that name (U+FFFD for each unpaired surrogate), so the
   harness and the mod still name the same files (#126).
+- **A full disk no longer leaves a probe file in the save directory.** The
+  configuration check writes a small file into `TMODLOADER_SAVE_DIR` to test
+  hard-link support. When that write failed after the file had been created
+  (a full disk fails on the write, not the open), the file
+  `.tmodloader-mcp-claimprobe-<pid>` was left behind. It is now removed
+  whichever step fails.
 
 ## [0.8.0] - 2026-11-19
 
