@@ -19,6 +19,34 @@ keeping, not because they broke a released API.
   `UnicodeEncodeError`. The token now hashes the bytes the mod's .NET
   encoder writes for that name (U+FFFD for each unpaired surrogate), so the
   harness and the mod still name the same files (#126).
+- **`log_files` and `logs(previous=True)` no longer crash on one bad entry in
+  `Old/`.** An archive pruned between listing and reading, or a dangling link,
+  raised `FileNotFoundError` out of the whole listing; a directory named
+  `*.zip` was taken as the newest archive. Such entries are now skipped, and
+  the rest are listed as before.
+- **`logs(previous=True)` on a half-written or corrupt newest archive is a
+  refusal naming the archive**, not a crash with the reason hidden
+  (`BadZipFile`, `zlib.error`). It does not fall back to an older archive,
+  which would be a different run.
+- **A log deleted between the existence check and the read** (tModLoader
+  removes it while zipping it into `Old/`) is reported as missing by `logs`
+  and `log_since`, as an absent log already was, rather than crashing.
+- **`log_files` no longer lists a directory named `*.log`**, which `logs` then
+  reported as absent while naming it as present.
+- **A `fingerprint` this server could not have written is ignored**, as the
+  docstring already said. A mangled digest made `log_since`/`log_watch` report
+  a rotation that never happened, and an oversized head length crashed the
+  call with `OverflowError` or `MemoryError`.
+- **`log_watch` refuses `timeout=NaN`**, which waited forever while holding
+  the server's tool lock, and refuses a NaN or negative `poll` before reading
+  instead of failing inside `time.sleep` after the first read.
+- **A line is ended by LF, CRLF or CR only.** `logs`, `log_since` and
+  `log_watch` split one logged line in two at U+2028, U+2029, U+0085, form
+  feed, vertical tab or `\x1c`-`\x1e`, so a `contains` filter returned only the
+  fragment holding the needle.
+- **`contains` matching is caseless for every script** (`casefold`, not
+  `lower`): `straße` now matches `STRASSE`, and a medial sigma matches a final
+  one.
 
 ## [0.8.0] - 2026-11-19
 

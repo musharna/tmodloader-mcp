@@ -122,3 +122,80 @@ def test_no_archives_at_all_is_reported_not_guessed(tmp_path):
         logs_mod.read(tmp_path, "client.log", previous=True)
 
     assert "no archived" in str(e.value).lower()
+
+
+# ---- one bad entry in Old/ must not break the listing --------------------
+
+
+def test_an_archive_that_vanished_mid_listing_is_skipped_not_fatal(tml_dir):
+    """tModLoader prunes `Old/` as it rotates, and a dangling link is the
+    same shape: the glob names the file and the stat finds nothing. The
+    FileNotFoundError took down `log_files` and every `previous` read."""
+    old = tml_dir / "tModLoader-Logs" / "Old"
+    (old / "2026-07-29-9.zip").symlink_to(old / "pruned.zip")
+
+    found = logs_mod.archives(tml_dir)
+
+    # POSITIVE CONTROL in the same listing: the real archives are all there.
+    assert [p.name for p in found] == ["2026-07-29-3.zip", "2026-07-29-4.zip"]
+    assert "the run that failed" in logs_mod.read(tml_dir, "client.log", previous=True)
+
+
+def test_a_directory_is_neither_a_log_nor_an_archive(tml_dir):
+    """`available` listed a directory named `x.log` and `read` then said
+    there was no such log while naming it as present. A directory named
+    `x.zip` was taken as the newest archive and opening it crashed."""
+    logdir = tml_dir / "tModLoader-Logs"
+    (logdir / "folder.log").mkdir()
+    (logdir / "Old" / "folder.zip").mkdir()
+
+    assert "folder.log" not in logs_mod.available(tml_dir)
+    assert "client.log" in logs_mod.available(tml_dir)
+    assert [p.name for p in logs_mod.archives(tml_dir)] == [
+        "2026-07-29-3.zip",
+        "2026-07-29-4.zip",
+    ]
+    assert "the run that failed" in logs_mod.read(tml_dir, "client.log", previous=True)
+
+
+def _deflated(text: str) -> bytes:
+    import io
+
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as z:
+        z.writestr("client.log", text)
+    return buffer.getvalue()
+
+
+def _flip_data_byte(raw: bytes) -> bytes:
+    """Corrupt the compressed body of the one member, not its headers."""
+    body = raw.index(b"client.log") + len(b"client.log") + 5
+    return raw[:body] + bytes([raw[body] ^ 0xFF]) + raw[body + 1 :]
+
+
+@pytest.mark.parametrize(
+    "corrupt",
+    [
+        pytest.param(lambda raw: raw[: len(raw) // 2], id="half-written"),
+        pytest.param(lambda raw: b"", id="empty"),
+        pytest.param(_flip_data_byte, id="bad-data"),
+    ],
+)
+def test_an_unreadable_newest_archive_is_a_refusal_naming_it(tml_dir, corrupt):
+    """tModLoader writes the archive while a new run starts, so `previous`
+    can meet one half-written. BadZipFile, zlib.error and EOFError are not
+    refusals the server surfaces: the tool crashed with the reason hidden."""
+    import os
+
+    old = tml_dir / "tModLoader-Logs" / "Old"
+    bad = old / "2026-07-29-5.zip"
+    bad.write_bytes(corrupt(_deflated("x" * 4000 + "\nthe newest run\n")))
+    os.utime(bad, (3_000, 3_000))
+
+    with pytest.raises(logs_mod.LogError, match="2026-07-29-5.zip"):
+        logs_mod.read(tml_dir, "client.log", previous=True)
+
+    # POSITIVE CONTROL: once that archive is whole, it is what is read.
+    bad.write_bytes(_deflated("x" * 4000 + "\nthe newest run\n"))
+    os.utime(bad, (3_000, 3_000))
+    assert "the newest run" in logs_mod.read(tml_dir, "client.log", previous=True)
