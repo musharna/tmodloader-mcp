@@ -233,3 +233,83 @@ def test_a_filename_ending_in_a_newline_is_not_a_heartbeat(tmp_path):
     found = heartbeat.client_files(tmp_path, "biomancy")
     # Positive control in the same test: the real client IS found.
     assert [p.name for p in found] == ["biomancy-hooks-big-bird-44a3.txt"]
+
+
+def _unstatable(monkeypatch, path):
+    """Make `os.stat` refuse `path` the way an unreadable directory does.
+
+    `os.stat` rather than `Path.stat`, because `Path.is_file` and `Path.stat`
+    both land there - a patch on one method would leave the other honest and
+    test only half of the read.
+    """
+    real_stat = os.stat
+
+    def refuses(target, *args, **kwargs):
+        if os.fspath(target) == os.fspath(path):
+            raise PermissionError(13, "Permission denied", os.fspath(path))
+        return real_stat(target, *args, **kwargs)
+
+    monkeypatch.setattr(os, "stat", refuses)
+
+
+def test_a_heartbeat_that_cannot_be_statd_is_present_but_unreadable(
+    tmp_path, monkeypatch
+):
+    """`is_file()` re-raises EACCES on 3.12 and 3.13, so the stat guard below
+    it - written for exactly "cannot be stat'd" - never ran, and one client's
+    unreadable heartbeat raised out of a tool that reads EVERY side's. The
+    failure belongs to that one entry; the rest of the listing still reads."""
+    bad = tmp_path / "biomancy-hooks-n43n-003f.txt"
+    good = tmp_path / "biomancy-hooks-big-bird-44a3.txt"
+    bad.write_text(CLIENT)
+    good.write_text(CLIENT)
+    _unstatable(monkeypatch, bad)
+
+    readings = {
+        p.name: heartbeat.read(p) for p in heartbeat.client_files(tmp_path, "biomancy")
+    }
+
+    unreadable = readings[bad.name]
+    assert unreadable.present is True
+    assert unreadable.live is False
+    assert unreadable.age is None
+    assert unreadable.fields == {}
+    assert heartbeat.diagnose(unreadable) == "heartbeat present but unreadable."
+    # POSITIVE CONTROL in the same listing: the readable client is fully read.
+    fine = readings[good.name]
+    assert fine.present and fine.live and fine.world_ready and fine.armed
+
+
+@pytest.mark.skipif(
+    hasattr(os, "geteuid") and os.geteuid() == 0,
+    reason="root ignores directory permissions, so mode 000 cannot refuse it",
+)
+def test_a_real_permission_denied_heartbeat_is_present_but_unreadable(tmp_path):
+    """The same refusal from the real filesystem, not a patched `os.stat`."""
+    locked = tmp_path / "locked"
+    locked.mkdir()
+    path = locked / "biomancy-hooks.txt"
+    path.write_text(CLIENT)
+    locked.chmod(0)
+    try:
+        hb = heartbeat.read(path)
+    finally:
+        locked.chmod(0o755)
+    assert hb.present is True and hb.live is False and hb.age is None
+    # POSITIVE CONTROL: once the directory is readable the same file reads.
+    assert heartbeat.read(path).world_ready is True
+
+
+def test_a_symlink_loop_in_the_heartbeats_place_is_not_reported_absent(tmp_path):
+    """Something IS on disk under the heartbeat's name. "No heartbeat on disk -
+    the mod is not loaded" names a fix (enable the mod) for a fault that is not
+    there. Unlike EACCES this needs no privilege drop, so it runs as root too."""
+    loop = tmp_path / "biomancy-hooks.txt"
+    loop.symlink_to(loop)
+    hb = heartbeat.read(loop)
+    assert hb.present is True
+    assert hb.age is None and hb.live is False
+    assert heartbeat.diagnose(hb) == "heartbeat present but unreadable."
+    # POSITIVE CONTROL: a path with nothing at all there is still absent.
+    gone = heartbeat.read(tmp_path / "biomancy-hooks-n43n-003f.txt")
+    assert gone.present is False

@@ -33,6 +33,7 @@ import re
 import time
 from dataclasses import dataclass
 from pathlib import Path
+from stat import S_ISREG
 from typing import Any
 
 from . import diag
@@ -129,24 +130,42 @@ def read(
     heartbeat" is the single most informative answer this can give — it is the
     difference between a mod that is slow and a mod that was never loaded — so
     it is returned as data rather than raised as a failure to answer.
-    """
-    if not path.is_file():
-        return Heartbeat(side="unknown", present=False, live=False, age=None, fields={})
 
+    ONE stat decides both questions, absent and age. It was `is_file()` and
+    then `stat()`, and `is_file()` re-raises every errno but not-found (EACCES
+    included) on 3.12 and 3.13 - so the guard written for a file that "cannot
+    be stat'd" never ran, and one unreadable heartbeat raised out of a tool
+    that reads every side's. Where something is there and refuses to answer,
+    the answer is present-but-unreadable, never absent: "absent" names a fix
+    (enable the mod) for a fault that is not there.
+    """
+    absent = Heartbeat(side="unknown", present=False, live=False, age=None, fields={})
     try:
-        age = (now if now is not None else time.time()) - path.stat().st_mtime
+        st = path.stat()
+    except (FileNotFoundError, NotADirectoryError):
+        return absent
+    except ValueError:
+        # An embedded NUL: a name no file can have.
+        return absent
     except OSError:
-        # The file existed a moment ago and does not now, or cannot be stat'd.
+        # Something is there and cannot be stat'd - EACCES, a symlink loop.
         # Report it as present-but-unreadable rather than inventing an age: a
         # made-up 0.0 would read as the freshest possible heartbeat.
         return Heartbeat(side="unknown", present=True, live=False, age=None, fields={})
+    if not S_ISREG(st.st_mode):
+        # A directory or a FIFO under the heartbeat's name is not a heartbeat,
+        # and reading a FIFO would block a diagnostic on a writer that may
+        # never come.
+        return absent
+
+    age = (now if now is not None else time.time()) - st.st_mtime
 
     try:
         text = path.read_text(encoding="utf-8", errors="replace")
     except OSError:
         # Deleted or locked between the stat above and this read - another
         # launch's stale-artifact clear taking the unsuffixed slot, most
-        # likely. The stat's guard two branches up already names the right
+        # likely. The stat guard above already names the right
         # answer for a file that stops cooperating mid-read: present but
         # unreadable, never an exception out of a diagnostic.
         return Heartbeat(side="unknown", present=True, live=False, age=None, fields={})
