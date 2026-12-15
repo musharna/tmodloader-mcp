@@ -823,3 +823,33 @@ def test_a_directory_named_drive_letter_newline_is_not_a_drive():
 
     # Positive control: the bare drive mount still is one.
     assert config.windows_path_for(Path("/mnt/c")) == "C:\\"
+
+
+def test_an_empty_artifact_name_gets_no_server_tag():
+    """MIRRORS `DevArtifacts.ForSide`, WHICH RETURNS AN EMPTY NAME AS GIVEN.
+
+    The C# side guards this on purpose (DevArtifactsTests: "EmptyAndNull
+    StayThatWay"): `-server` alone is a real, plausible-looking file in the
+    save directory. This side tagged it anyway, so the two disagreed about the
+    one name whose disagreement the C# test exists to forbid.
+    """
+    cfg = config.Config(
+        tml_dir=Path("/t"),
+        save_dir=Path("/s"),
+        mod_source=Path("/m"),
+        mod_source_win=None,
+        mod_name="m",
+        world_win=None,
+        taskkill=Path("/k"),
+        tasklist=Path("/l"),
+        powershell=Path("/p"),
+    )
+
+    assert cfg.artifact("", server=True) == cfg.artifact("", server=False)
+    assert cfg.artifact("", server=True) == Path("/s")
+
+    # Positive control: real names are still tagged before the extension, and
+    # an extensionless one at the end, exactly as DevArtifactsTests pins.
+    assert cfg.artifact("m-hooks.txt", server=True) == Path("/s/m-hooks-server.txt")
+    assert cfg.artifact("m-hooks.txt", server=False) == Path("/s/m-hooks.txt")
+    assert cfg.artifact("m-trigger", server=True) == Path("/s/m-trigger-server")

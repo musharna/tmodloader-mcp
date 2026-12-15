@@ -181,8 +181,11 @@ class Config:
         Both sides share one save directory, so the server's files are suffixed.
         This mirrors DevArtifacts.ForSide in the mod: if the two disagree about
         the naming, a harness reads the wrong side's answer and cannot tell.
+
+        An EMPTY name is returned untagged, as ForSide returns it: `-server`
+        alone would be a real, plausible-looking file in the save directory.
         """
-        if not server:
+        if not server or not name:
             return self.save_dir / name
         stem, dot, ext = name.rpartition(".")
         return self.save_dir / (f"{stem}-server{dot}{ext}" if dot else f"{name}-server")
