@@ -19,6 +19,35 @@ keeping, not because they broke a released API.
   `UnicodeEncodeError`. The token now hashes the bytes the mod's .NET
   encoder writes for that name (U+FFFD for each unpaired surrogate), so the
   harness and the mod still name the same files (#126).
+- **`save_restore` with `world` in another casing no longer loses the live
+  world.** The restore accepted `MyWorld.wld` for a snapshot of `myworld`
+  but then took its undo, and chose what to remove, under the caller's
+  spelling: on a case-sensitive disk the played world was overwritten with
+  no copy in the undo; on NTFS the world just put back was deleted as a
+  file the snapshot "does not hold". It now acts on the snapshot's spelling.
+- **A snapshot copied or renamed by hand answers to its directory's name.**
+  It was listed under the label in its manifest, and the restore latch then
+  compared the save with that other directory: the second restore of the
+  copy re-took `auto-before-restore` and the original save was lost.
+- **`save_restore` refuses a snapshot that is missing a file it lists**,
+  before anything is written, instead of putting back the rest and
+  reporting success. A snapshot that had lost its `.twld` put an old `.wld`
+  back beside a newer `.twld`. A snapshot listing no files is refused the
+  same way, before an undo is taken.
+- **One unreadable manifest no longer breaks `save_snapshots` and every
+  `save_restore`.** A number too large for Python's int/float or nesting
+  deeper than the JSON decoder recurses escaped `read`; it now reads as an
+  untrustworthy snapshot, absent like any other.
+- **A malformed restore record is refused as unreadable** (a `from` or
+  `undo` that is not a label, or nesting too deep), instead of crashing the
+  next restore with a `TypeError` or reading a manifest outside the
+  snapshot folder.
+- A snapshot folder that cannot be created (an unwritable root, or a file
+  in its place) is reported as `could not take the snapshot`, not as a bare
+  OS error the server surfaced as a crash.
+- `saves.forget` reports a deletion that fails partway instead of claiming
+  success, and removes the manifest first so a half-deleted snapshot is
+  never readable.
 
 ## [0.8.0] - 2026-11-19
 
