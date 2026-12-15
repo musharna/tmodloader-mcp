@@ -390,3 +390,143 @@ def test_a_trailing_newline_is_not_a_capture():
     )
     # Positive control: the same name without the newline is still a capture.
     assert capture_pattern("Biomancy").match("biomancy-shot-n43n-003f-001-full.png")
+
+
+# --- Regressions from the captures correctness review. ----------------------
+
+
+def test_the_thousandth_capture_is_still_a_capture(tmp_path):
+    """`shot` numbers with `{index:03d}`, which pads to AT LEAST three digits:
+    capture 1000 is written `-1000-`. The pattern read exactly three, so from
+    the thousandth shot on every capture was invisible to `captures`,
+    `read_capture` and `prune` - and the index never falls back, because
+    `_next_capture_index` counts up from the highest name on disk, prune or
+    no prune. A silent disappearance of everything taken after that point."""
+    late = _shot(tmp_path, 1000, age=10)
+    early = _shot(tmp_path, 999, age=100)
+
+    assert captures.available(tmp_path, "Biomancy") == sorted([late.name, early.name])
+    assert captures.read(tmp_path, "Biomancy", late.name) == b"\x89PNG"
+    # Prune sees it too, and as the NEWER file it is the one kept.
+    assert captures.prune(tmp_path, "Biomancy", keep=1) == [early.name]
+    assert captures.available(tmp_path, "Biomancy") == [late.name]
+
+
+def test_a_non_ascii_digit_is_not_an_index():
+    """`\\d` in a str pattern is any Unicode decimal digit, so Arabic-Indic
+    one-two-three (U+0661..U+0663) passed for an index `shot` can never write -
+    and a file `prune` would delete although this harness never wrote it."""
+    arabic_indic_123 = "\u0661\u0662\u0663"
+    assert not capture_pattern("Biomancy").match(
+        f"biomancy-shot-n43n-003f-{arabic_indic_123}-full.png"
+    )
+    # Positive control: the same name with ASCII digits is a capture.
+    assert capture_pattern("Biomancy").match("biomancy-shot-n43n-003f-123-full.png")
+
+
+def test_a_capture_named_link_to_a_non_capture_in_the_save_dir_is_not_read(
+    tmp_path,
+):
+    """Containment compared only the resolved PARENT, so a link named like a
+    capture that points at a sibling - the diag dump, `config.json` - resolved
+    inside the save directory and was served. The name rule exists because
+    being in the right directory is not being the right kind of file; it has
+    to hold for the file actually opened, not only for the name asked for."""
+    (tmp_path / "config.json").write_text('{"secret": 1}')
+    link = tmp_path / "biomancy-shot-n43n-003f-002-full.png"
+    link.symlink_to(tmp_path / "config.json")
+    real = _shot(tmp_path, 1)
+
+    with pytest.raises(captures.CaptureError, match="not a capture"):
+        captures.read(tmp_path, "Biomancy", link.name)
+
+    # Positive control: an ordinary capture beside it is still served.
+    assert captures.read(tmp_path, "Biomancy", real.name) == b"\x89PNG"
+
+
+def test_pruning_never_deletes_what_a_capture_named_link_points_at(tmp_path):
+    """`prune` unlinked the RESOLVED target, not the entry it listed. A link
+    named like the oldest capture and pointing at the newest one deleted the
+    newest - the one `keep=1` was asked to keep - and left the link behind,
+    dangling, while reporting that the link's name had been removed."""
+    newest = _shot(tmp_path, 5, age=10)
+    link = tmp_path / "biomancy-shot-n43n-003f-001-full.png"
+    link.symlink_to(newest)
+
+    removed = captures.prune(tmp_path, "Biomancy", keep=1)
+
+    assert removed == [link.name]
+    assert newest.read_bytes() == b"\x89PNG", "the capture asked to be kept was deleted"
+    assert not link.is_symlink(), "the entry reported removed is still there"
+
+
+def test_a_capture_named_directory_is_neither_listed_nor_breaks_a_prune(tmp_path):
+    """A directory named like a capture passed the listing, slipped through
+    validation (`missing_ok` treats not-a-file as already-gone) and then made
+    `unlink` raise `IsADirectoryError` - after the older captures had already
+    been deleted. The half-finished prune the validation pass exists to
+    prevent, and an exception that is not a `CaptureError` at all.
+
+    One odd entry must not break the whole prune or the listing: it is not a
+    capture, so it is not counted, not deleted, and not reported."""
+    old = _shot(tmp_path, 1, age=500)
+    odd = tmp_path / "biomancy-shot-n43n-003f-002-full.png"
+    odd.mkdir()
+    os.utime(odd, (time.time() - 400, time.time() - 400))
+    new = _shot(tmp_path, 3, age=10)
+
+    assert captures.available(tmp_path, "Biomancy") == [old.name, new.name]
+    assert captures.prune(tmp_path, "Biomancy", keep=1) == [old.name]
+    assert odd.is_dir(), "a directory is not a capture and must not be removed"
+    assert captures.available(tmp_path, "Biomancy") == [new.name]
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "biomancy-shot-" + "a" * 300 + "-003f-001-full.png",
+        "biomancy-shot-n43n-003f-" + "1" * 300 + "-full.png",
+    ],
+)
+def test_a_capture_shaped_name_too_long_for_the_disk_is_a_refusal(tmp_path, name):
+    """The grammar puts no ceiling on the token (or, now, the index), so a
+    capture-shaped name can be longer than any filename the disk allows, and
+    looking it up raised a bare `OSError: File name too long`. That is not a
+    `CaptureError`, so the server reported it as a crash in the tool rather
+    than as the refusal it is - it is simply not a capture that exists."""
+    with pytest.raises(captures.CaptureError, match="cannot be looked up"):
+        captures.read(tmp_path, "Biomancy", name)
+
+    # Positive control: a name of ordinary length is still served.
+    real = _shot(tmp_path, 1)
+    assert captures.read(tmp_path, "Biomancy", real.name) == b"\x89PNG"
+
+
+def test_an_entry_gone_between_the_listing_and_its_stat_counts_as_pruned(
+    tmp_path, monkeypatch
+):
+    """The listing is a snapshot. Another session pruning the same directory
+    can remove an entry after `iterdir` named it and before this prune looks
+    at it, so both the not-a-directory check and the age sort meet a name
+    with nothing behind it. Neither may raise: gone is the state being asked
+    for. It sorts as oldest - so `keep` still keeps the real newest - and is
+    reported, since the outcome the caller asked for is true of it."""
+    old = _shot(tmp_path, 1, age=500)
+    new = _shot(tmp_path, 2, age=10)
+    phantom = tmp_path / "biomancy-shot-n43n-003f-003-full.png"
+
+    real_iterdir = Path.iterdir
+
+    def listed_then_deleted(self):
+        yield from real_iterdir(self)
+        if self == tmp_path:
+            yield phantom
+
+    monkeypatch.setattr(Path, "iterdir", listed_then_deleted)
+
+    assert captures.prune(tmp_path, "Biomancy", keep=1) == sorted(
+        [old.name, phantom.name]
+    )
+    # Positive control: the real newest survives, the real oldest went.
+    assert new.is_file()
+    assert not old.exists()

@@ -29,6 +29,7 @@ So containment is structural rather than advisory:
 from __future__ import annotations
 
 import re
+import stat
 from pathlib import Path
 
 from .triggers import PLAYER_TOKEN_GRAMMAR, artifacts_for
@@ -59,15 +60,51 @@ def capture_pattern(mod_name: str) -> re.Pattern[str]:
     hand-copy one line further down - `mod_name.lower()` is the naming rule
     restated, and a rule restated is a rule that can diverge from the names
     actually written.
+
+    The index is THREE OR MORE ASCII digits. `shot` formats it `{index:03d}`,
+    which pads to at least three and does not stop at three: the thousandth
+    capture is `-1000-`, and an exact `{3}` made it and every later one
+    invisible. ASCII because `\\d` in a str pattern is any Unicode decimal
+    digit, and Arabic-Indic `U+0661..U+0663` is not a number `shot` can
+    write.
     """
     return re.compile(
         rf"\A{re.escape(artifacts_for(mod_name).prefix)}"
-        rf"-shot-{PLAYER_TOKEN_GRAMMAR}-\d{{3}}-[a-z]+\.png\Z"
+        rf"-shot-{PLAYER_TOKEN_GRAMMAR}-[0-9]{{3,}}-[a-z]+\.png\Z"
     )
 
 
 class CaptureError(RuntimeError):
     """The named capture cannot be served, and the message says which rule."""
+
+
+def _is_directory(entry: Path) -> bool:
+    """Whether the entry ITSELF is a directory - `lstat`, so a link is a link.
+
+    An entry that vanished is not a directory; the callers' "already gone
+    means done" rule is what deals with it.
+    """
+    try:
+        return stat.S_ISDIR(entry.lstat().st_mode)
+    except OSError:
+        return False
+
+
+def _entries(save_dir: Path, mod_name: str) -> list[Path]:
+    """The save directory's entries that are this mod's captures by name.
+
+    ONE LISTING for `available` and `prune`, so the two cannot disagree about
+    what counts. A directory named like a capture is not one - `shot` only
+    ever writes files - and is left out rather than refused: one odd entry must
+    not break the listing, and in `prune` it made `unlink` raise
+    `IsADirectoryError` after older captures had already been deleted.
+    """
+    pattern = capture_pattern(mod_name)
+    return [
+        entry
+        for entry in save_dir.iterdir()
+        if pattern.match(entry.name) and not _is_directory(entry)
+    ]
 
 
 def available(save_dir: Path, mod_name: str) -> list[str]:
@@ -79,10 +116,7 @@ def available(save_dir: Path, mod_name: str) -> list[str]:
     if not save_dir.is_dir():
         return []
 
-    pattern = capture_pattern(mod_name)
-    return sorted(
-        entry.name for entry in save_dir.iterdir() if pattern.match(entry.name)
-    )
+    return sorted(entry.name for entry in _entries(save_dir, mod_name))
 
 
 def contained(
@@ -107,8 +141,15 @@ def contained(
     the listing and this check is a delete that is already done, and refusing
     the whole prune over it turned concurrent housekeeping into a spurious
     "there is no capture" error.
+
+    The name rule is applied TWICE: to the name asked for, and to the name it
+    resolves to. A link named like a capture can point at a sibling - the diag
+    dump, `config.json` - and the parent check alone passes that, because the
+    sibling really is inside the save directory. Being the right kind of file
+    has to hold for the file actually opened.
     """
-    if not capture_pattern(mod_name).match(name):
+    pattern = capture_pattern(mod_name)
+    if not pattern.match(name):
         raise CaptureError(
             f"{name!r} is not a capture name for {mod_name}. Only files this "
             f"harness wrote - {artifacts_for(mod_name).prefix}"
@@ -128,7 +169,24 @@ def contained(
             "are served from the save directory only."
         )
 
-    if not target.is_file() and not missing_ok:
+    if not pattern.match(target.name):
+        raise CaptureError(
+            f"{name!r} resolves to {target.name!r}, which is not a capture "
+            f"name for {mod_name}. Only the files this harness wrote are served."
+        )
+
+    # A name the grammar accepts can still be one the DISK cannot hold - the
+    # token and index have no length ceiling - and `is_file` raises a bare
+    # `OSError` (ENAMETOOLONG) for it, which the server reports as a crash in
+    # the tool rather than as a refusal. It is a capture that cannot exist.
+    try:
+        is_file = target.is_file()
+    except OSError as exc:
+        raise CaptureError(
+            f"{name!r} cannot be looked up in {root}: {exc.strerror or exc}"
+        ) from exc
+
+    if not is_file and not missing_ok:
         raise CaptureError(f"there is no capture called {name!r} in {root}")
 
     return target
@@ -180,8 +238,7 @@ def prune(save_dir: Path, mod_name: str, *, keep: int) -> list[str]:
         except OSError:
             return 0.0
 
-    pattern = capture_pattern(mod_name)
-    found = [entry for entry in save_dir.iterdir() if pattern.match(entry.name)]
+    found = _entries(save_dir, mod_name)
     found.sort(key=lambda p: (_mtime(p), p.name))
 
     doomed = found if keep == 0 else found[:-keep]
@@ -195,11 +252,14 @@ def prune(save_dir: Path, mod_name: str, *, keep: int) -> list[str]:
     # while resolving somewhere else entirely. `contained` is what notices.
     # `missing_ok` covers only absence - see its docstring - so the validation
     # is exactly as strict about names and escapes as the read beside it.
-    targets = [
-        contained(save_dir, mod_name, path.name, missing_ok=True) for path in doomed
-    ]
+    for path in doomed:
+        contained(save_dir, mod_name, path.name, missing_ok=True)
 
-    for target in targets:
-        target.unlink(missing_ok=True)
+    # THE ENTRY THAT WAS LISTED is what goes, never what it resolves to.
+    # `contained` answers with the resolved file, and unlinking THAT through a
+    # capture-named link deleted the link's target - the newest capture `keep`
+    # was asked to keep - while the link stayed and was reported removed.
+    for path in doomed:
+        path.unlink(missing_ok=True)
 
     return sorted(path.name for path in doomed)
