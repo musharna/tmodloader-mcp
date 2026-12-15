@@ -19,6 +19,11 @@ keeping, not because they broke a released API.
   `UnicodeEncodeError`. The token now hashes the bytes the mod's .NET
   encoder writes for that name (U+FFFD for each unpaired surrogate), so the
   harness and the mod still name the same files (#126).
+- **`diag` returns a world's name as text, whatever the name looks like.**
+  The shipped template writes `world: <name>`, and a world named `2024` came
+  back as the number 2024 and one named `True` as a boolean, so the field no
+  longer matched the world it named. `world` now stays text like `player` and
+  `version`; `NONE` still reads as null.
 
 ## [0.8.0] - 2026-11-19
 
