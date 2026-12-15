@@ -7,6 +7,7 @@ that RESOLVES, passes every check, and drives the wrong thing.
 from __future__ import annotations
 
 import errno
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -853,3 +854,167 @@ def test_an_empty_artifact_name_gets_no_server_tag():
     assert cfg.artifact("m-hooks.txt", server=True) == Path("/s/m-hooks-server.txt")
     assert cfg.artifact("m-hooks.txt", server=False) == Path("/s/m-hooks.txt")
     assert cfg.artifact("m-trigger", server=True) == Path("/s/m-trigger-server")
+
+
+# --- check, one break at a time ---------------------------------------------
+
+
+def _break_tml_dir(env, tmp_path):
+    env["TMODLOADER_DIR"] = str(tmp_path / "no-tml")
+    return "no tModLoader install at"
+
+
+def _break_tml_dll(env, tmp_path):
+    (Path(env["TMODLOADER_DIR"]) / "tModLoader.dll").unlink()
+    return "holds no tModLoader.dll"
+
+
+def _break_save_dir(env, tmp_path):
+    env["TMODLOADER_SAVE_DIR"] = str(tmp_path / "no-saves")
+    return "no save directory at"
+
+
+def _break_mod_source(env, tmp_path):
+    env["TMODLOADER_MOD_SOURCE"] = str(tmp_path / "NoMod")
+    return "no mod source at"
+
+
+def _break_build_txt(env, tmp_path):
+    (Path(env["TMODLOADER_MOD_SOURCE"]) / "build.txt").unlink()
+    return "has no build.txt"
+
+
+def _break_mod_name(env, tmp_path):
+    env["TMODLOADER_MOD_NAME"] = "My-Mod"
+    return "TMODLOADER_MOD_NAME is 'My-Mod'"
+
+
+BREAKS = [
+    _break_tml_dir,
+    _break_tml_dll,
+    _break_save_dir,
+    _break_mod_source,
+    _break_build_txt,
+    _break_mod_name,
+]
+
+
+@pytest.mark.parametrize("brk", BREAKS, ids=lambda f: f.__name__)
+def test_each_broken_path_is_reported_alone_and_by_its_own_name(tmp_path, brk):
+    """ONE BREAK, ONE PROBLEM. A check that reported every problem whatever
+    was broken, or the wrong one, would pass a test that only asked for "some
+    problem". Positive control first, on the same install."""
+    config._claim_support.cache_clear()
+    env = {**_install(tmp_path), **windows_tools(tmp_path)}
+    assert config.check(config.load(env)) == []
+
+    expected = brk(env, tmp_path)
+    problems = config.check(config.load(env))
+
+    assert len(problems) == 1, problems
+    assert expected in problems[0], problems
+
+
+def test_a_probe_write_failure_is_reported_by_check_as_possibly_transient(
+    tmp_path, monkeypatch
+):
+    """`check` turns `_ProbeWriteFailed` into a problem rather than letting it
+    escape: `_cfg` only formats what `check` RETURNS, so a raise here would
+    reach the client as a traceback. The real create-then-fail write is driven
+    in test_a_probe_write_that_fails_part_way_leaves_nothing_behind; this is
+    the reporting half."""
+    config._claim_support.cache_clear()
+    env = {**_install(tmp_path), **windows_tools(tmp_path)}
+    real_write_text = Path.write_text
+    full = True
+
+    def write_text(self, *args, **kwargs):
+        if full and self.name.startswith(".tmodloader-mcp-claimprobe-"):
+            raise OSError(errno.ENOSPC, "No space left on device")
+        return real_write_text(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "write_text", write_text)
+
+    problems = config.check(config.load(env))
+    assert len(problems) == 1, problems
+    assert "cannot write into" in problems[0]
+    assert "No space left on device" in problems[0]
+    assert "transient" in problems[0]
+
+    # Positive control: room again, and the very next check is clean.
+    full = False
+    assert config.check(config.load(env)) == []
+
+
+def test_an_unclaimable_save_dir_is_reported_by_check(tmp_path, monkeypatch):
+    config._claim_support.cache_clear()
+    env = {**_install(tmp_path), **windows_tools(tmp_path)}
+    assert config.check(config.load(env)) == []  # positive control
+
+    config._claim_support.cache_clear()
+
+    def refuses(src, dst):
+        raise OSError(errno.EPERM, "Operation not permitted")
+
+    monkeypatch.setattr(config.os, "link", refuses)
+
+    problems = config.check(config.load(env))
+    assert len(problems) == 1, problems
+    assert "cannot support an exclusive claim" in problems[0]
+    assert "Operation not permitted" in problems[0]
+
+
+def test_a_leftover_probe_from_a_killed_process_is_still_a_pass(tmp_path):
+    """A process killed mid-probe leaves `<stem>.claim` behind, and a later
+    process with the same pid finds it. Linking onto it is REFUSED, which is
+    the property under test, so that is a pass and not a fault - and the
+    leftover is cleaned up rather than kept forever."""
+    config._claim_support.cache_clear()
+    stem = f".tmodloader-mcp-claimprobe-{os.getpid()}"
+    (tmp_path / f"{stem}.claim").write_text("left by a killed process")
+    (tmp_path / "keep.wld").write_text("the user's world")
+
+    assert config._claim_support(str(tmp_path)) is None
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["keep.wld"]
+
+
+def test_a_second_link_that_fails_otherwise_is_a_diagnosis(tmp_path, monkeypatch):
+    """The second link must REFUSE (EEXIST). Any other error - the filesystem
+    dropping out between the two links - proves nothing about exclusivity and
+    is reported with its reason, not taken as a pass."""
+    config._claim_support.cache_clear()
+    real = config.os.link
+    calls = 0
+
+    def second_fails(src, dst):
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise OSError(errno.EIO, "Input/output error")
+        return real(src, dst)
+
+    monkeypatch.setattr(config.os, "link", second_fails)
+
+    problem = config._claim_support(str(tmp_path))
+    assert problem is not None and "Input/output error" in problem
+    assert list(tmp_path.iterdir()) == []
+
+    # Positive control: the same real link, both times, is a pass.
+    config._claim_support.cache_clear()
+    monkeypatch.setattr(config.os, "link", real)
+    assert config._claim_support(str(tmp_path)) is None
+
+
+def test_the_derived_paths_hang_off_the_configured_ones():
+    cfg = config.load(
+        {
+            "TMODLOADER_DIR": "/mnt/d/tML",
+            "TMODLOADER_MOD_SOURCE": "/mnt/c/Mods/Yours",
+        }
+    )
+
+    assert cfg.dotnet == Path("/mnt/d/tML/dotnet/dotnet.exe")
+    assert cfg.tml_dll == Path("/mnt/d/tML/tModLoader.dll")
+    # The artifacts are named for the mod the source folder names.
+    assert cfg.artifacts == config.artifacts_for("Yours")
+    assert cfg.artifacts != config.artifacts_for("Mine")
