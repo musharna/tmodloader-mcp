@@ -313,3 +313,18 @@ def test_a_symlink_loop_in_the_heartbeats_place_is_not_reported_absent(tmp_path)
     # POSITIVE CONTROL: a path with nothing at all there is still absent.
     gone = heartbeat.read(tmp_path / "biomancy-hooks-n43n-003f.txt")
     assert gone.present is False
+
+
+def test_an_empty_stale_heartbeat_is_diagnosed_stale(tmp_path):
+    """`File.WriteAllText` truncates before it writes, so a game killed inside
+    that window leaves an EMPTY heartbeat. Its age is known and says the game
+    is gone; "unreadable" threw that away and named no action."""
+    hb = heartbeat.read(_write(tmp_path, "", age=600, name="dead.txt"))
+    assert hb.present is True and hb.fields == {}
+    assert hb.age is not None and hb.age > 500
+    assert "stale" in heartbeat.diagnose(hb)
+    # POSITIVE CONTROL: a FRESH empty file is a torn read of a live writer,
+    # not a dead game, and stays "unreadable".
+    fresh = heartbeat.read(_write(tmp_path, "", name="torn.txt"))
+    assert fresh.live is True
+    assert heartbeat.diagnose(fresh) == "heartbeat present but unreadable."

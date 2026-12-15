@@ -195,14 +195,17 @@ def diagnose(hb: Heartbeat) -> str:
             "this install, or was built without the dev bridge. `build_mod` "
             "and the mod list say which."
         )
+    # Staleness first whenever the age is KNOWN: it is read off the mtime, not
+    # the contents, so empty contents do not unsay it. `File.WriteAllText`
+    # truncates before it writes, and a game killed in that window leaves an
+    # empty file whose age is the only thing it can still say - that the game
+    # is gone. Only a reading with no age at all is merely "unreadable".
+    if not hb.live and hb.age is not None:
+        return _stale(f"{hb.age:.0f}s")
     if not hb.fields:
         return "heartbeat present but unreadable."
     if not hb.live:
-        age = f"{hb.age:.0f}s" if hb.age is not None else "unknown"
-        return (
-            f"heartbeat is stale ({age} old). The file survives the process, "
-            "so this is a game that ran and is no longer running."
-        )
+        return _stale("unknown")
     if not hb.world_ready:
         return (
             "heartbeat is live but no world is loaded — still starting up. "
@@ -214,3 +217,10 @@ def diagnose(hb: Heartbeat) -> str:
             "will not be answered."
         )
     return "live, world loaded, bridge armed — this side can answer."
+
+
+def _stale(age: str) -> str:
+    return (
+        f"heartbeat is stale ({age} old). The file survives the process, "
+        "so this is a game that ran and is no longer running."
+    )

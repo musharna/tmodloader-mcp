@@ -26,6 +26,11 @@ keeping, not because they broke a released API.
   one entry is now reported as present but unreadable, and the rest of the
   listing reads normally. A symlink loop under the heartbeat's name is reported
   the same way instead of as "no heartbeat on disk, the mod is not loaded".
+- **An empty heartbeat older than 45 seconds is diagnosed as stale, not
+  "unreadable".** The mod's write truncates the file before filling it, so a
+  game killed mid-write leaves an empty heartbeat; its age still says the game
+  is gone, and the diagnosis now says so. A fresh empty file (a read that
+  landed mid-write) is still "present but unreadable".
 
 ## [0.8.0] - 2026-11-19
 
