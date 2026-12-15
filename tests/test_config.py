@@ -790,3 +790,36 @@ def test_a_mismatch_hidden_by_unicode_case_folding_is_still_reported():
     # are one name on Windows and must stay silent.
     assert _source_win_problems("/mnt/c/Mods/Straße", r"C:\MODS\STRAßE") == []
     assert _source_win_problems("/mnt/c/Mods/Éclair", r"C:\mods\éCLAIR") == []
+
+
+def test_a_parent_step_out_of_a_drive_mount_lands_on_the_right_drive():
+    """`..` IS RESOLVED BY WHOEVER READS THE PATH, AND THE TWO READERS DIFFER.
+
+    WSL reads `/mnt/c/../d/Mods/Yours` as `/mnt/d/Mods/Yours`. Translated
+    before resolving, it became `C:\\..\\d\\Mods\\Yours`, which Windows reads
+    as `C:\\d\\Mods\\Yours` - another drive, a directory nobody named.
+    """
+    assert config.windows_path_for(Path("/mnt/c/../d/Mods/Yours")) == r"D:\Mods\Yours"
+    # Stepping out of the drives altogether is not a drive path at all.
+    assert config.windows_path_for(Path("/mnt/c/..")) is None
+    assert config.windows_path_for(Path("/mnt/c/../wsl/x")) is None
+
+    # Positive control: a `..` that stays on the drive still translates, to the
+    # directory Windows itself would resolve it to.
+    assert config.windows_path_for(Path("/mnt/c/Mods/Theirs/../Yours")) == (
+        r"C:\Mods\Yours"
+    )
+
+
+def test_a_directory_named_drive_letter_newline_is_not_a_drive():
+    r"""`$` in a Python regex also matches just BEFORE a trailing newline.
+
+    So `/mnt/c\n` - a directory whose name is "c" and a newline - matched the
+    drive-mount pattern and came back as `C:\` plus a newline. `MOD_NAME` in
+    triggers.py anchors with `\Z` for this reason; this pattern did not.
+    """
+    assert config.windows_path_for(Path("/mnt/c\n")) is None
+    assert config.windows_path_for(Path("/mnt/c\n/Mods")) is None
+
+    # Positive control: the bare drive mount still is one.
+    assert config.windows_path_for(Path("/mnt/c")) == "C:\\"

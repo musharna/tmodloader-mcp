@@ -26,6 +26,7 @@ from __future__ import annotations
 import contextlib
 import ntpath
 import os
+import posixpath
 import re
 from dataclasses import dataclass
 from functools import lru_cache
@@ -50,8 +51,10 @@ REQUIRED = ("TMODLOADER_SAVE_DIR", "TMODLOADER_MOD_SOURCE")
 REQUIRED_TO_LAUNCH = (*REQUIRED, "TMODLOADER_WORLD_WIN")
 
 #: A WSL mount of a Windows drive: `/mnt/c/...`. The lookahead keeps `/mnt/wsl`
-#: out, where `wsl` is a directory rather than a drive letter.
-_DRIVE_MOUNT = re.compile(r"^/mnt/(?P<drive>[A-Za-z])(?=/|$)")
+#: out, where `wsl` is a directory rather than a drive letter. `\Z`, not `$`:
+#: `$` also matches just before a trailing newline, which made `/mnt/c` plus a
+#: newline - a directory named "c\n" - into drive C.
+_DRIVE_MOUNT = re.compile(r"^/mnt/(?P<drive>[A-Za-z])(?=/|\Z)")
 
 #: A variable reference that nothing ever substituted: `${FOO}` or `$FOO`.
 #: `.mcp.json` passes the two required paths through as `${NAME}` so that
@@ -86,8 +89,15 @@ def windows_path_for(path: Path) -> str | None:
     Not a call to `wslpath` for two reasons: it is a pure string operation on
     the paths that matter, and CI does not run under WSL, so a subprocess would
     make the one part with a test into the part that cannot be tested.
+
+    `..` IS RESOLVED BEFORE TRANSLATING, because WSL and Windows resolve it
+    against different roots. WSL reads `/mnt/c/../d/x` as `/mnt/d/x`; the same
+    steps translated first are `C:\\..\\d\\x`, which Windows reads as
+    `C:\\d\\x` - another drive. Resolving lexically is what Windows itself
+    does with the translated path, so a `..` that stays on the drive names the
+    same directory either way; one that leaves `/mnt/<drive>` is now seen to.
     """
-    text = str(path)
+    text = posixpath.normpath(str(path))
     match = _DRIVE_MOUNT.match(text)
     if match is None:
         return None

@@ -31,6 +31,11 @@ keeping, not because they broke a released API.
   directory from `TMODLOADER_MOD_SOURCE`, and that report stops every tool.
   The reverse also happened: `Straße` and `STRASSE`, two directories on
   NTFS, were called one, so a real mismatch went unreported.
+- **A mod source path with `..` that leaves its drive is translated to the
+  right drive.** `/mnt/c/../d/Mods/Yours` (which WSL reads as
+  `/mnt/d/Mods/Yours`) was turned into `C:\..\d\Mods\Yours`, which
+  Windows reads as `C:\d\Mods\Yours`, so `build_mod` would build from a
+  different directory. The `..` is now resolved before translating.
 
 ## [0.8.0] - 2026-11-19
 
