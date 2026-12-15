@@ -332,3 +332,178 @@ def test_a_timeout_that_is_not_a_number_of_seconds_is_refused_before_spawning(
     # Positive control: a finite timeout reaches the process unchanged.
     assert build.build(_CFG, timeout=12.5).ok
     assert ran == [12.5]
+
+
+# --- Invariants, table-driven ------------------------------------------------
+#
+# hypothesis is not a dev dependency here, so these are tables: every verdict
+# rule `interpret` promises, checked over every output in one corpus, so a
+# rule that holds for the hand-picked fixtures above but not for a neighbour
+# of them fails here.
+
+_COUNTS = [0, 1, 2, 9, 10, 99, 1000, 2**31 - 1, 9_999_999_999]
+
+_LINE_SHAPES = [
+    "Compilation finished with {e} errors and {w} warnings",
+    "Compilation finished with {e} error and {w} warning",
+    "Compilation finished with {e} errors, {w} warnings.",
+    "Compilation finished with {e} errors,{w} warnings",
+    "[12:00:01] [Info]: Compilation finished with {e} errors and {w} warnings",
+]
+
+_CORPUS = [
+    "",
+    "\n",
+    "\r\n\r\n",
+    "\x00",
+    "﻿",
+    "\ud800 a lone surrogate",
+    "Reading properties: Café ☃ \U0001f600\n",
+    CLEAN,
+    WARNINGS,
+    ERRORS,
+    GAME_OPEN,
+    CLEAN + GAME_OPEN,
+    GAME_OPEN + CLEAN,
+    CLEAN.replace("\n", "\r\n"),
+    CLEAN.replace("\n", "\r"),
+    "noise\n" * 50_000 + WARNINGS,
+    "Compilation finished with\n",
+    "Compilation finished with errors and warnings\n",
+    "Compilation finished with -1 errors and -2 warnings\n",
+    "Compilation finished with 12345678901 errors and 0 warnings\n",
+    "error 5 warning 7 Compilation finished with\n",
+    "TML003",
+]
+
+
+def _verdict_rules(output: str) -> None:
+    got = build.interpret(output)
+    has_line = any(build.SUCCESS_MARKER in line for line in output.splitlines())
+
+    assert got.output == output  # the verdict travels with what it read
+    assert not got.timed_out  # only `build` can know that
+    assert got.game_was_open == (build.GAME_OPEN_MARKER in output)
+    assert got.errors >= 0 and got.warnings >= 0
+    if got.ok:
+        assert has_line and got.errors == 0 and not got.game_was_open
+    if got.game_was_open:
+        assert not got.ok
+        assert "not a compile failure" in got.summary
+    if not has_line:
+        assert (got.ok, got.errors, got.warnings) == (False, 0, 0)
+    if not got.ok and not got.game_was_open:
+        assert f"{got.errors} error(s), {got.warnings} warning(s)" in got.summary
+
+
+@pytest.mark.parametrize("output", _CORPUS, ids=range(len(_CORPUS)))
+def test_every_verdict_rule_holds_on_every_output(output):
+    _verdict_rules(output)
+
+
+@pytest.mark.parametrize("shape", _LINE_SHAPES)
+@pytest.mark.parametrize("errors", _COUNTS)
+def test_any_count_the_compiler_can_print_is_read_exactly(shape, errors):
+    for warnings in _COUNTS:
+        line = shape.format(e=errors, w=warnings)
+        for output in (line, line + "\n", "Building\r\n" + line + "\r\n"):
+            got = build.interpret(output)
+            assert (got.errors, got.warnings) == (errors, warnings), output
+            assert got.ok == (errors == 0)
+            _verdict_rules(output)
+
+
+@pytest.mark.parametrize("errors", _COUNTS)
+def test_a_successful_summary_reads_back_as_the_same_verdict(errors):
+    """`summary` is what the tool shows; read back, it must not change the
+    verdict - a success summary that parsed as a failure, or as other counts,
+    would be the tool contradicting its own `ok`."""
+    for warnings in _COUNTS:
+        got = build.interpret(
+            f"Compilation finished with 0 errors and {warnings} warnings"
+        )
+        again = build.interpret(got.summary)
+        assert (again.ok, again.errors, again.warnings) == (True, 0, warnings)
+
+        failed = build.interpret(
+            f"Compilation finished with {errors} errors and {warnings} warnings"
+        )
+        assert failed.ok == (errors == 0)
+
+
+@pytest.mark.parametrize("ending", ["\n", "\r\n", "\r"], ids=repr)
+def test_line_endings_do_not_change_the_verdict(ending):
+    """Windows prints CRLF, and a bare CR is a line break to `splitlines`."""
+    for output in (CLEAN, WARNINGS, ERRORS, GAME_OPEN, CLEAN + GAME_OPEN):
+        want = build.interpret(output)
+        got = build.interpret(output.replace("\n", ending))
+        assert (got.ok, got.errors, got.warnings, got.game_was_open) == (
+            want.ok,
+            want.errors,
+            want.warnings,
+            want.game_was_open,
+        )
+
+
+def test_the_first_success_line_is_the_verdict():
+    """Pinned: the compiler prints its counts once, before its diagnostics, so
+    a later line that happens to contain the marker is not a second verdict."""
+    got = build.interpret(ERRORS + "Compilation finished with 0 errors\n")
+    assert (got.ok, got.errors) == (False, 1)
+    got = build.interpret(WARNINGS + ERRORS)
+    assert (got.ok, got.warnings) == (True, 3)
+
+
+def test_each_summary_branch_has_its_own_wording():
+    """One result per branch of `summary`, so a branch that returned another's
+    text - or nothing - fails here rather than only in the tool's output."""
+    shapes = {
+        "open": build.BuildResult(True, 0, 0, True, "x"),
+        "timed out": build.BuildResult(False, 0, 0, False, "ran out", True),
+        "failed": build.BuildResult(False, 2, 1, False, "x"),
+        "ok": build.BuildResult(True, 0, 4, False, "x"),
+    }
+    assert "game is open" in shapes["open"].summary
+    assert shapes["timed out"].summary == "ran out"
+    assert shapes["failed"].summary == "build failed: 2 error(s), 1 warning(s)"
+    assert shapes["ok"].summary == "Compilation finished with 0 errors and 4 warnings"
+    assert len({r.summary for r in shapes.values()}) == len(shapes)
+
+
+def test_a_result_cannot_be_edited_after_the_verdict():
+    got = build.interpret(ERRORS)
+    with pytest.raises(AttributeError, match="cannot assign"):
+        got.ok = True  # type: ignore[misc]
+    assert not got.ok  # positive control: the verdict is unchanged
+
+
+def test_a_finished_build_is_read_from_stdout_and_stderr_together(monkeypatch):
+    """`build` hands `interpret` both streams: a refusal on stderr must count
+    even when stdout alone looks like success."""
+    monkeypatch.setattr(
+        build.subprocess,
+        "run",
+        lambda *a, **k: subprocess.CompletedProcess(a[0], 1, CLEAN, GAME_OPEN),
+    )
+    got = build.build(_CFG)
+    assert got.game_was_open and not got.ok
+
+    # Positive control: stdout alone, no refusal, is a clean build.
+    monkeypatch.setattr(
+        build.subprocess,
+        "run",
+        lambda *a, **k: subprocess.CompletedProcess(a[0], 0, CLEAN, ""),
+    )
+    assert build.build(_CFG).ok
+
+
+def test_a_timeout_names_the_limit_it_ran_out_of(monkeypatch):
+    monkeypatch.setattr(build.subprocess, "run", _Timeout())
+    got = build.build(_CFG, timeout=42.0)
+    assert "42s" in got.summary
+    assert (got.ok, got.errors, got.warnings, got.game_was_open) == (
+        False,
+        0,
+        0,
+        False,
+    )
