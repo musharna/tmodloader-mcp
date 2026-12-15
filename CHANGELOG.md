@@ -19,6 +19,26 @@ keeping, not because they broke a released API.
   `UnicodeEncodeError`. The token now hashes the bytes the mod's .NET
   encoder writes for that name (U+FFFD for each unpaired surrogate), so the
   harness and the mod still name the same files (#126).
+- **`api_search` ranks a nested type as an exact hit on its own name.**
+  .NET names a nested type `Outer+Inner` (`Terraria.NPC+HitInfo`); its
+  short name was taken as `NPC+HitInfo`, so searching `HitInfo` sorted it
+  below shorter paths that merely contain the word.
+- **`api_search` refuses a negative `limit`** instead of returning every
+  match but the last.
+- **The API index cache honours the XDG rules for `XDG_CACHE_HOME`.** An
+  empty or relative value put the cache under the server's working
+  directory; it now falls back to `~/.cache`, as the spec says.
+- **A missing `tModLoader.dll` is always refused by `api_search`.** The
+  cache key and the presence check came from two separate looks at the DLL,
+  so an install appearing between them built an index keyed to no assembly,
+  which then answered for a missing DLL.
+- **A file named `dotnet` in the working directory is no longer taken for
+  the .NET SDK**, so the refusal that says to install one reaches the caller.
+- **Indexer output that is not valid UTF-8 no longer hides the failure.**
+  It escaped as `UnicodeDecodeError`, which the MCP boundary masks, instead
+  of an `api_search` refusal carrying the indexer's output.
+- The index parser splits lines only at a newline, so a U+2028 or similar
+  character inside a line no longer invents a member the index never listed.
 
 ## [0.8.0] - 2026-11-19
 
