@@ -790,5 +790,10 @@ def test_player_header_name_that_exactly_fills_the_bytes_read():
     for short in (b"", b"x" * 15):
         with pytest.raises(inventory_mod.PlayerFileError, match=r"too short"):
             inventory_mod.parse_player_header(short)
-    with pytest.raises(inventory_mod.PlayerFileError, match=r"no relogic"):
+    # One whole block of a REAL player holds the magic but stops before the
+    # name: that is a truncated player, not a foreign file. One block of
+    # anything else still fails the magic check.
+    with pytest.raises(inventory_mod.PlayerFileError, match=r"truncated before"):
         inventory_mod.parse_player_header(six[:16])
+    with pytest.raises(inventory_mod.PlayerFileError, match=r"no relogic"):
+        inventory_mod.parse_player_header(b"x" * 16)
