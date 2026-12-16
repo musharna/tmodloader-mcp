@@ -539,14 +539,6 @@ def test_search_limit_of_zero_one_and_past_the_matches():
             api_mod.search(_MEMBERS, blank)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=pytest.fail.Exception,
-    reason=(
-        "api.search: limit<0 is not refused; scored[:-1] silently drops the "
-        "worst match and api_search reports truncated=False"
-    ),
-)
 def test_search_refuses_a_negative_limit():
     assert api_mod.search(_MEMBERS, "rain", limit=2) == _MEMBERS[:2]
 
@@ -562,14 +554,6 @@ def _api_search(tmp_path, monkeypatch, members, **kwargs):
     return server_mod.api_search(**kwargs)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "server.api_search: truncated is `len(found) == limit`, so exactly "
-        "`limit` matches (or limit=0) reports truncated=True with nothing cut"
-    ),
-)
 def test_api_search_reports_truncated_only_when_a_match_was_cut(tmp_path, monkeypatch):
     cut = _api_search(tmp_path, monkeypatch, _MEMBERS, query="rain", limit=2)
     assert (len(cut["matches"]), cut["indexed"], cut["truncated"]) == (2, 3, True)
