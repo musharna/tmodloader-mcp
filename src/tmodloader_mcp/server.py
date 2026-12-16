@@ -179,9 +179,23 @@ def _surfaces_refusals(tool):
     return surfaced
 
 
+#: `_cfg` is process-global work and the PROMPTS reach it too. A prompt is not
+#: a tool, so it does not take `_ONE_AT_A_TIME`, and the SDK runs a sync prompt
+#: in a worker thread exactly as it runs a tool. `config.check` writes a link
+#: probe into the save directory under a name unique per process, not per
+#: thread, and memoises the verdict: two checks at once deleted each other's
+#: probe, and "cannot support an exclusive claim" was cached for the life of
+#: the process, refusing every tool after it. A lock of its own rather than
+#: `_ONE_AT_A_TIME` on the prompts, because `diagnose_silence` is read while
+#: something is wrong - a `launch` waiting out its timeout included - and must
+#: not wait five minutes behind it.
+_CONFIG_LOCK = threading.Lock()
+
+
 def _cfg() -> config_mod.Config:
-    cfg = config_mod.load()
-    problems = config_mod.check(cfg)
+    with _CONFIG_LOCK:
+        cfg = config_mod.load()
+        problems = config_mod.check(cfg)
     if problems:
         raise RuntimeError("configuration is unusable:\n  - " + "\n  - ".join(problems))
     return cfg
@@ -1458,13 +1472,20 @@ def api_search(query: str, kind: str | None = None, limit: int = 40) -> ApiSearc
     says so, rather than answering from a stale or absent index.
     """
     cfg = _cfg()
-    members = api_mod.parse(api_mod.ensure_index(cfg).read_text())
+    # UTF-8, not the locale's: `tools/ApiIndex` writes it with .NET's
+    # `File.WriteAllText`, which is UTF-8 whatever this process's locale says.
+    members = api_mod.parse(api_mod.ensure_index(cfg).read_text(encoding="utf-8"))
     found = api_mod.search(members, query, kind=kind, limit=limit)
+    # Whether anything was LEFT OUT, which needs the count of every match. It
+    # was `len(found) == limit`, and that is the limit being reached: a search
+    # whose matches fit it exactly said some were cut, and raising the limit
+    # brought back the same list. `search` stays the one reading of `limit`.
+    matching = len(api_mod.search(members, query, kind=kind, limit=len(members)))
 
     return ApiSearchOut(
         matches=[ApiMemberOut(path=m.path, kind=m.kind, type=m.type) for m in found],
         indexed=len(members),
-        truncated=len(found) == limit,
+        truncated=len(found) < matching,
     )
 
 

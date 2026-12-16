@@ -19,6 +19,21 @@ keeping, not because they broke a released API.
   `UnicodeEncodeError`. The token now hashes the bytes the mod's .NET
   encoder writes for that name (U+FFFD for each unpaired surrogate), so the
   harness and the mod still name the same files (#126).
+- **Rendering a prompt while a tool runs can no longer leave every tool
+  refusing.** The `diagnose_silence` and `start_a_session` prompts checked the
+  configuration outside the lock the tools share, so on a fresh server a prompt
+  and a tool could run the save directory's link probe at the same moment,
+  delete each other's probe file, and cache "cannot support an exclusive claim"
+  for the life of the process. Every tool then answered "configuration is
+  unusable" until the server was restarted. The check now runs one at a time.
+- `api_search` reported `truncated: true` whenever the number of matches
+  equalled `limit`, including when every match had been returned (and for
+  `limit=0` with no matches at all). It is now true only when matches were
+  left out.
+- `api_search` read its index with the locale's encoding, though the indexer
+  writes UTF-8, so a server started under a non-UTF-8 locale (for example
+  `LC_ALL=C` with locale coercion off) refused every search once the index held
+  one non-ASCII character. It is read as UTF-8 now.
 - **A character name containing `İ` (U+0130), or made only of U+001C-U+001F
   and spaces, now gets the same file token the mod uses.** The harness
   lowercased and trimmed with Python's rules where the mod uses .NET's: `İlker`
