@@ -143,14 +143,6 @@ def test_worlds_with_distinct_mtimes_list_identically_in_any_order(
     assert [w.name for w in inventory.worlds(tmp_path)] == ["Beta", "Gamma", "Alpha"]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "inventory.worlds sorts by st_mtime alone, so worlds with equal mtimes "
-        "come out in directory-enumeration order"
-    ),
-)
 def test_worlds_with_equal_mtimes_list_identically_in_any_order(tmp_path, monkeypatch):
     """Equal mtimes are what an unzipped or FAT-copied Worlds folder holds:
     zip stores mtimes to 2 s, so worlds saved inside one 2 s window tie."""
