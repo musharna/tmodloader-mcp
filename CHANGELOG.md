@@ -19,6 +19,15 @@ keeping, not because they broke a released API.
   `UnicodeEncodeError`. The token now hashes the bytes the mod's .NET
   encoder writes for that name (U+FFFD for each unpaired surrogate), so the
   harness and the mod still name the same files (#126).
+- **A command summary containing a tab is now read in full.** The mod keeps
+  tabs in a summary, and the command list parser kept only the text before
+  the first one. The summary is now the rest of the line, as the parser's
+  docstring always said.
+- **A command list deleted while it was being read now reports no
+  responder.** `<mod>-commands.txt` is shared, and any session's launch
+  clears it. If that happened between the existence check and the read, the
+  `commands` tool raised a read error (which it reserves for a version
+  mismatch) instead of reporting `responder: false`.
 - **Rendering a prompt while a tool runs can no longer leave every tool
   refusing.** The `diagnose_silence` and `start_a_session` prompts checked the
   configuration outside the lock the tools share, so on a fresh server a prompt
