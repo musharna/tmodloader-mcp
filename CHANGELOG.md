@@ -19,6 +19,18 @@ keeping, not because they broke a released API.
   `UnicodeEncodeError`. The token now hashes the bytes the mod's .NET
   encoder writes for that name (U+FFFD for each unpaired surrogate), so the
   harness and the mod still name the same files (#126).
+- **`heartbeat` no longer fails outright when one heartbeat file cannot be
+  stat'd.** A permission-denied heartbeat raised `PermissionError` out of the
+  whole tool (every client and the server), because `Path.is_file()` re-raises
+  that errno on Python 3.12 and 3.13 before the read's own guard could run. That
+  one entry is now reported as present but unreadable, and the rest of the
+  listing reads normally. A symlink loop under the heartbeat's name is reported
+  the same way instead of as "no heartbeat on disk, the mod is not loaded".
+- **An empty heartbeat older than 45 seconds is diagnosed as stale, not
+  "unreadable".** The mod's write truncates the file before filling it, so a
+  game killed mid-write leaves an empty heartbeat; its age still says the game
+  is gone, and the diagnosis now says so. A fresh empty file (a read that
+  landed mid-write) is still "present but unreadable".
 - **`api_search` ranks a nested type as an exact hit on its own name.**
   .NET names a nested type `Outer+Inner` (`Terraria.NPC+HitInfo`); its
   short name was taken as `NPC+HitInfo`, so searching `HitInfo` sorted it
