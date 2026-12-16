@@ -455,11 +455,6 @@ def test_commands_reports_the_published_list_and_absence_differently(install):
     assert server["note"].endswith("nothing is on its way.")
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="commands.parse_published keeps only parts[2] of a published line, "
-    "so a summary containing a tab is cut at it despite its docstring",
-)
 def test_a_published_summary_containing_a_tab_survives_whole(install):
     """`parse_published` says the summary "may itself contain tabs and is taken
     whole"; the mod's registry strips CR/LF from a summary but not tabs, so a
@@ -998,11 +993,6 @@ def test_api_search_ranks_exact_then_name_then_path(install):
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="server.api_search sets truncated = len(found) == limit, so it says "
-    "results were cut when exactly `limit` members matched and none were",
-)
 def test_api_search_is_not_truncated_when_every_match_fit(install):
     _index(install)
 
@@ -1015,11 +1005,6 @@ def test_api_search_is_not_truncated_when_every_match_fit(install):
     assert exact["truncated"] is False
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="api.search slices scored[:limit] with no bound check, so a negative "
-    "limit silently drops the worst-ranked matches and reports truncated=false",
-)
 def test_api_search_refuses_a_negative_limit(install):
     _index(install)
 
