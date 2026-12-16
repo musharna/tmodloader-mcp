@@ -355,11 +355,6 @@ def test_session_stop_twice_kills_once_and_returns_nothing_the_second_time(
 # ---- known defects (strict xfail) ---------------------------------------------
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="api.search(limit=-1) silently drops the last match instead of refusing",
-)
 def test_a_negative_search_limit_is_refused_rather_than_dropping_the_last_match():
     """`scored[:limit]` with a negative limit is a slice from the END.
 
