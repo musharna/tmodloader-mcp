@@ -118,7 +118,11 @@ def parse_published(text: str) -> CommandSet:
             tagged = tagged or line == TAGGED_REPLIES
             continue
 
-        parts = raw.split("\t")
+        # At most two splits: the summary is the rest of the line, tabs and
+        # all. The mod strips only CR and LF from a summary, so a tab in one
+        # reaches this file, and splitting on every tab kept only its first
+        # field.
+        parts = raw.split("\t", 2)
         if len(parts) < 2:
             raise CommandsError(
                 f"line {number} of the published command list is not tab "
@@ -156,15 +160,17 @@ def parse_published(text: str) -> CommandSet:
 def read(path: Path) -> CommandSet:
     """Read the list one side published, or say plainly that none exists."""
     if not path.is_file():
-        raise CommandsMissing(
-            f"no command list at {path}. The mod publishes one when it loads, so "
-            f"either no game is running, the mod is not installed in the game "
-            f"that is, or it is a build with the dev responder compiled out. "
-            f"This is not a timeout - nothing is on its way."
-        )
+        raise _missing(path)
 
     try:
         text = path.read_text(encoding="utf-8", errors="replace")
+    except FileNotFoundError:
+        # Gone between the check above and this read. The name is shared, and
+        # any session's launch clears it, so the check is a moment old by now;
+        # the read is what says whether a list exists, and absent is absent
+        # however recently it stopped being there - not a read error, which
+        # would report a version mismatch instead of "no responder".
+        raise _missing(path) from None
     except OSError as e:
         raise CommandsError(f"could not read {path}: {e}") from e
 
@@ -180,3 +186,12 @@ def read(path: Path) -> CommandSet:
         )
 
     return published
+
+
+def _missing(path: Path) -> CommandsMissing:
+    return CommandsMissing(
+        f"no command list at {path}. The mod publishes one when it loads, so "
+        f"either no game is running, the mod is not installed in the game "
+        f"that is, or it is a build with the dev responder compiled out. "
+        f"This is not a timeout - nothing is on its way."
+    )

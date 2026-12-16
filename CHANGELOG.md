@@ -19,6 +19,86 @@ keeping, not because they broke a released API.
   `UnicodeEncodeError`. The token now hashes the bytes the mod's .NET
   encoder writes for that name (U+FFFD for each unpaired surrogate), so the
   harness and the mod still name the same files (#126).
+- **`build_mod` and `restart` no longer turn a finished build into a codec
+  error.** tModLoader's output is decoded as UTF-8 with replacement, so a
+  byte from a Windows code page (an accented mod or folder name) no longer
+  raises `UnicodeDecodeError` after the build has completed.
+- **A `dotnet.exe` that cannot start is reported, naming the file.** A
+  missing, non-executable or unrunnable `dotnet/dotnet.exe` raised an
+  `OSError` that the server does not surface, so the caller saw only "Error
+  executing tool build_mod"; it is now a configuration refusal with the path.
+- **A build timeout of infinity or NaN is refused before anything starts**,
+  instead of spawning the build and failing inside `subprocess` with an
+  integer-conversion error.
+- **`diag` returns a world's name as text, whatever the name looks like.**
+  The shipped template writes `world: <name>`, and a world named `2024` came
+  back as the number 2024 and one named `True` as a boolean, so the field no
+  longer matched the world it named. `world` now stays text like `player` and
+  `version`; `NONE` still reads as null.
+- **`heartbeat` no longer fails outright when one heartbeat file cannot be
+  stat'd.** A permission-denied heartbeat raised `PermissionError` out of the
+  whole tool (every client and the server), because `Path.is_file()` re-raises
+  that errno on Python 3.12 and 3.13 before the read's own guard could run. That
+  one entry is now reported as present but unreadable, and the rest of the
+  listing reads normally. A symlink loop under the heartbeat's name is reported
+  the same way instead of as "no heartbeat on disk, the mod is not loaded".
+- **An empty heartbeat older than 45 seconds is diagnosed as stale, not
+  "unreadable".** The mod's write truncates the file before filling it, so a
+  game killed mid-write leaves an empty heartbeat; its age still says the game
+  is gone, and the diagnosis now says so. A fresh empty file (a read that
+  landed mid-write) is still "present but unreadable".
+- **`api_search` ranks a nested type as an exact hit on its own name.**
+  .NET names a nested type `Outer+Inner` (`Terraria.NPC+HitInfo`); its
+  short name was taken as `NPC+HitInfo`, so searching `HitInfo` sorted it
+  below shorter paths that merely contain the word.
+- **`api_search` refuses a negative `limit`** instead of returning every
+  match but the last.
+- **The API index cache honours the XDG rules for `XDG_CACHE_HOME`.** An
+  empty or relative value put the cache under the server's working
+  directory; it now falls back to `~/.cache`, as the spec says.
+- **A missing `tModLoader.dll` is always refused by `api_search`.** The
+  cache key and the presence check came from two separate looks at the DLL,
+  so an install appearing between them built an index keyed to no assembly,
+  which then answered for a missing DLL.
+- **A file named `dotnet` in the working directory is no longer taken for
+  the .NET SDK**, so the refusal that says to install one reaches the caller.
+- **Indexer output that is not valid UTF-8 no longer hides the failure.**
+  It escaped as `UnicodeDecodeError`, which the MCP boundary masks, instead
+  of an `api_search` refusal carrying the indexer's output.
+- The index parser splits lines only at a newline, so a U+2028 or similar
+  character inside a line no longer invents a member the index never listed.
+- **A command summary containing a tab is now read in full.** The mod keeps
+  tabs in a summary, and the command list parser kept only the text before
+  the first one. The summary is now the rest of the line, as the parser's
+  docstring always said.
+- **A command list deleted while it was being read now reports no
+  responder.** `<mod>-commands.txt` is shared, and any session's launch
+  clears it. If that happened between the existence check and the read, the
+  `commands` tool raised a read error (which it reserves for a version
+  mismatch) instead of reporting `responder: false`.
+- **Rendering a prompt while a tool runs can no longer leave every tool
+  refusing.** The `diagnose_silence` and `start_a_session` prompts checked the
+  configuration outside the lock the tools share, so on a fresh server a prompt
+  and a tool could run the save directory's link probe at the same moment,
+  delete each other's probe file, and cache "cannot support an exclusive claim"
+  for the life of the process. Every tool then answered "configuration is
+  unusable" until the server was restarted. The check now runs one at a time.
+- `api_search` reported `truncated: true` whenever the number of matches
+  equalled `limit`, including when every match had been returned (and for
+  `limit=0` with no matches at all). It is now true only when matches were
+  left out.
+- `api_search` read its index with the locale's encoding, though the indexer
+  writes UTF-8, so a server started under a non-UTF-8 locale (for example
+  `LC_ALL=C` with locale coercion off) refused every search once the index held
+  one non-ASCII character. It is read as UTF-8 now.
+- **A character name containing `İ` (U+0130), or made only of U+001C-U+001F
+  and spaces, now gets the same file token the mod uses.** The harness
+  lowercased and trimmed with Python's rules where the mod uses .NET's: `İlker`
+  was `i-lker-34de` here and `lker-34de` in the mod, so every request waited
+  on a file the mod never wrote. The trigger payload check uses the same .NET
+  rules, so a target ending in U+001F is no longer refused as malformed.
+- A heartbeat path the OS refuses to stat (for example a name longer than the
+  filesystem allows) is now reported as not live instead of raising `OSError`.
 - **One world file that cannot be statted no longer fails `inventory`.** A
   `.wld` symlink whose target is gone, or a world deleted while the listing
   was read, made the modification-time sort raise, so `inventory` failed as

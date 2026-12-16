@@ -290,3 +290,31 @@ def test_a_digit_run_wider_than_any_integer_type_stays_text():
     assert (
         diag.parse("active: 18446744073709551615\n")["active"] == 18446744073709551615
     )
+
+
+# --- The template's own `world` line is a name, not a count ------------------
+
+
+@pytest.mark.parametrize("name", ["2024", "1", "True", "false", "-7"])
+def test_a_world_name_that_looks_numeric_or_boolean_stays_text(name):
+    """`world` NAMES the loaded world, so it is an identifier like `player`.
+
+    The shipped template (`TemplateResponder.CollectDiag`) and the snippet in
+    `responder/README.md` both write `world: <Main.worldName>`, and Terraria
+    accepts `2024` or `True` as a world name. Typed by shape, the first came
+    back as the int 2024 and the second as the bool True: a name that no
+    longer matches the world it names, which is the loss `_TEXT_FIELDS`
+    exists to prevent.
+    """
+    got = diag.parse(f"world: {name}\nworld-width: 4200\n")
+    assert got["world"] == name
+    assert isinstance(got["world"], str)
+    # Positive control: the count on the next line is still a count, so this
+    # is the identifier rule at work and not typing switched off.
+    assert got["world-width"] == 4200
+
+
+def test_a_world_with_no_name_is_still_absent():
+    """The template writes `NONE` for an empty world name; that stays null."""
+    assert diag.parse("world: NONE\n")["world"] is None
+    assert diag.parse("world: Shimmering Expanse\n")["world"] == "Shimmering Expanse"
