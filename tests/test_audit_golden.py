@@ -1006,11 +1006,6 @@ def test_the_published_list_parses_and_its_refusals_name_the_line():
         assert str(refused.value) == expected, text
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="parse_published keeps only the text up to a summary's first tab, "
-    "though its docstring says a summary with tabs is taken whole",
-)
 def test_a_summary_holding_a_tab_is_taken_whole():
     # POSITIVE CONTROL: a summary without a tab is kept as written.
     plain = commands_mod.parse_published("shot\targ\tregion: topleft or full\n")
@@ -1502,11 +1497,6 @@ def test_api_search_ranks_and_reports_what_it_searched(install, monkeypatch):
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="api_search reports truncated=True whenever the match count equals "
-    "limit, though nothing was cut",
-)
 def test_api_search_is_not_truncated_when_every_match_fits(install, monkeypatch):
     _indexed(install, monkeypatch)
 
