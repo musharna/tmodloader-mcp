@@ -201,13 +201,6 @@ def test_a_token_names_a_heartbeat_that_reads_back_as_that_token(tmp_path):
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="player_token lowercases with Python's full case mapping, so U+0130 "
-    "(Turkish dotted I) becomes 'i'+U+0307 where .NET ToLowerInvariant keeps "
-    "it; the harness and the mod derive different tokens",
-)
 def test_a_turkish_dotted_capital_i_tokenises_as_the_mod_does():
     # Positive control: the undotted spelling already agrees.
     assert triggers.player_token("Irem") == "irem-68e8"
@@ -218,13 +211,6 @@ def test_a_turkish_dotted_capital_i_tokenises_as_the_mod_does():
     assert triggers.player_token("\u0130") == "player-1a31"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="player_token's blank check uses str.strip(), which treats "
-    "U+001C-U+001F as whitespace; .NET IsNullOrWhiteSpace does not, so the "
-    "mod writes a token where the harness expects none",
-)
 def test_a_name_of_information_separators_is_not_blank_to_the_mod():
     # Positive control: a name both sides call blank.
     assert triggers.player_token("\x85") is None
@@ -249,13 +235,6 @@ def test_the_list_the_csharp_registry_publishes_reads_back():
         commands_mod.parse_published("diag\tmaybe\tx\n")
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="parse_published keeps only parts[2] as the summary, so a summary "
-    "the C# registry publishes with a tab in it is cut at the tab "
-    "(docstring: 'may itself contain tabs and is taken whole')",
-)
 def test_a_summary_holding_a_tab_is_taken_whole():
     spawn = commands_mod.parse_published(PUBLISHED_BY_CSHARP).get("spawn")
     # Positive control: the name and flag survive.
