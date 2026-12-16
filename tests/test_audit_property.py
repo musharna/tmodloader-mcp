@@ -499,12 +499,6 @@ def test_a_reply_is_awaited_where_the_mods_addressee_writes_it(tmp_path, monkeyp
     assert sess.ask("diag", target="STRASSE", timeout=1.0).text == "ok STRASSE"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="player_token lowercases with str.lower, which turns 'İ' into "
-    "'i' + U+0307; the mod's ToLowerInvariant keeps 'İ', so for 'İrem' the "
-    "harness waits at hooks-i-rem-f8f4 while the mod writes hooks-rem-f8f4",
-)
 def test_launch_readiness_finds_the_heartbeat_the_mod_writes_for_a_turkish_name(
     tmp_path,
 ):
