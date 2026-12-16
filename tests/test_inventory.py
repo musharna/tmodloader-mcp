@@ -77,6 +77,37 @@ def test_worlds_are_newest_first(save):
     assert inventory.worlds(save)[-1].name == "Long_Nooch"
 
 
+def test_a_world_whose_file_cannot_be_statted_is_listed_last_not_a_crash(save):
+    """The mtime only ORDERS the listing; failing to read one cannot empty it.
+
+    A `.wld` symlink whose target is gone (and, the same way, a world deleted
+    between the directory listing and the stat) made `p.stat()` raise inside
+    the sort, so `worlds()` raised FileNotFoundError: `inventory` failed as an
+    unexplained crash, `start_a_session` called the whole install unreadable,
+    and `launch`'s "no world to load" refusal lost its listing. The name and
+    `path_win` of every world come from the directory listing alone, so the
+    one whose age is unknown is still listed, after every world whose age is
+    known, and the rest keep their newest-first order.
+    """
+    worlds = save / "Worlds"
+    (worlds / "Dangling.wld").symlink_to(save / "nowhere" / "Dangling.wld")
+    old = worlds / "Long_Nooch.wld"
+    stamp = time.time() - 90_000
+    os.utime(old, (stamp, stamp))
+
+    names = [w.name for w in inventory.worlds(save)]
+
+    assert names[-1] == "Dangling"
+    # POSITIVE CONTROL: the worlds that can be statted are all there and still
+    # newest first, so the fix did not just stop sorting.
+    assert sorted(names[:-1]) == [
+        "BiomancySelfTest",
+        "Long_Nooch",
+        "The_Miasma_of_Grief",
+    ]
+    assert names[-2] == "Long_Nooch"
+
+
 def test_a_world_off_a_drive_mount_reports_no_windows_path(save):
     """None means "I do not know", which is the honest answer off `/mnt/<drive>`.
 
@@ -153,6 +184,30 @@ def test_a_manifest_that_exists_and_will_not_parse_is_an_error(save):
     # Without this, an implementation that raised on every manifest would pass.
     manifest.write_text(json.dumps(["Biomancy"]))
     assert [m.name for m in inventory.mods(save)] == ["Biomancy"]
+
+
+def test_a_manifest_with_a_utf8_byte_order_mark_is_read_not_refused(save):
+    """A BOM is how Notepad and PowerShell 5 save UTF-8; .NET reads past it.
+
+    tModLoader reads `enabled.json` through .NET, whose text readers detect
+    and drop a UTF-8 byte order mark, so a mod list saved with one is a mod
+    list the game honours. Read as plain `utf-8`, the BOM reached
+    `json.loads` as U+FEFF and the manifest was called "not valid JSON",
+    which raised out of `mods()` and took `inventory` down with it.
+    """
+    manifest = save / "Mods" / "enabled.json"
+    manifest.write_bytes(
+        b"\xef\xbb\xbf" + json.dumps(["Biomancy", "CheatSheet"]).encode()
+    )
+
+    got = {m.name: m for m in inventory.mods(save)}
+    assert (got["CheatSheet"].enabled, got["CheatSheet"].built_here) == (True, False)
+    assert (got["Biomancy"].enabled, got["Biomancy"].built_here) == (True, True)
+
+    # NEGATIVE CONTROL, same test: a BOM does not make garbage parse.
+    manifest.write_bytes(b"\xef\xbb\xbf[[[not json")
+    with pytest.raises(inventory.InventoryError, match="not valid JSON"):
+        inventory.mods(save)
 
 
 def test_a_manifest_of_the_wrong_shape_is_an_error(save):
@@ -277,6 +332,32 @@ def test_an_unreadable_character_is_listed_with_why_not_dropped(tmp_path):
     assert "does not fit" in got["cut"].error
     assert "cannot read" in got["folder"].error
     assert (got["good"].name, got["good"].error) == ("Good", None)
+
+
+@pytest.mark.parametrize("size", [16, 20, 23, 31])
+def test_a_player_header_cut_before_the_name_says_truncated_not_not_a_player(size):
+    """16 to 31 bytes of a REAL `.plr` decrypt to a block that carries the magic.
+
+    Those bytes were reported as "not a player file: ... no relogic/player
+    magic" because the length check was folded into the magic check, so a
+    character file cut short by a crash or a full disk was diagnosed as some
+    other kind of file, which sends someone looking for the wrong fix. The
+    magic is right there and checked; what is missing is the name.
+    """
+    with pytest.raises(inventory.PlayerFileError, match="truncated") as cut:
+        inventory.parse_player_header(plr_bytes("Somebody")[:size])
+    assert "magic" not in str(cut.value)
+
+    # CONTROLS, same test: the same number of bytes under another key is still
+    # "not a player", and the whole file still reads.
+    with pytest.raises(inventory.PlayerFileError, match="magic"):
+        inventory.parse_player_header(
+            plr_bytes("Somebody", key=b"0123456789abcdef")[:size]
+        )
+    assert inventory.parse_player_header(plr_bytes("Somebody")) == (
+        "Somebody",
+        "classic",
+    )
 
 
 def test_the_reader_uses_terrarias_key(tmp_path):
