@@ -89,15 +89,6 @@ def _lock_is_free() -> bool:
 # ---- environment: XDG_CACHE_HOME --------------------------------------------
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "api.index_path_for takes an empty or relative XDG_CACHE_HOME as the "
-        "cache root, so the API index is built under the server's working "
-        "directory instead of ~/.cache"
-    ),
-)
 @pytest.mark.parametrize("value", ["", "relative/cache"])
 def test_an_unusable_xdg_cache_home_falls_back_to_the_home_cache(
     value, tmp_path, monkeypatch
