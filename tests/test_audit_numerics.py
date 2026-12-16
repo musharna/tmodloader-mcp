@@ -349,13 +349,6 @@ def _members(count: int) -> list[api_mod.Member]:
     ]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "api.search slices scored[:limit], so limit=-1 returns every match but "
-        "the last instead of refusing or returning none"
-    ),
-)
 @pytest.mark.parametrize("limit", [-1, -3])
 def test_a_negative_search_limit_returns_nothing_rather_than_most(limit):
     """`api.search(..., limit=-1)` returns `scored[:-1]`: every match except
@@ -381,13 +374,6 @@ def test_a_negative_search_limit_returns_nothing_rather_than_most(limit):
         assert got == []
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "server.api_search sets truncated=len(found)==limit, so exactly `limit` "
-        "matches reports truncated=True although nothing was cut"
-    ),
-)
 def test_api_search_is_not_truncated_when_every_match_fit(tmp_path, monkeypatch):
     """`truncated=len(found) == limit` is a guess about a count it never asked
     for. When the index holds EXACTLY `limit` matches, all of them are
