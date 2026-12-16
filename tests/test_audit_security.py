@@ -249,10 +249,6 @@ def test_prune_never_deletes_a_non_capture_through_a_link(tmp_path):
     assert (tmp_path / "config.json").read_bytes() == SIBLING
 
 
-@_xfail(
-    "api.index_path_for uses an empty or relative XDG_CACHE_HOME as-is, so the "
-    "API index cache is written relative to the server's working directory"
-)
 @pytest.mark.parametrize("value", ["", "relative/cache"])
 def test_the_api_cache_ignores_an_unusable_xdg_cache_home(tmp_path, monkeypatch, value):
     cfg = _cfg(tmp_path)
@@ -329,10 +325,6 @@ def test_a_snapshot_is_known_by_its_directory_not_its_manifest(tmp_path, claimed
         raise Reproduced(f"read('copied') is labelled {found.label!r}; listed {labels}")
 
 
-@_xfail(
-    "inventory.worlds stats every *.wld while sorting, so one dangling symlink "
-    "(or a world deleted mid-listing) raises FileNotFoundError"
-)
 def test_a_dangling_world_link_does_not_break_the_world_list(tmp_path):
     worlds = tmp_path / "Worlds"
     worlds.mkdir()
