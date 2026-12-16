@@ -280,8 +280,57 @@ def test_parse_mirrors_the_mods_own_grammar(payload, expected):
     assert triggers.parse(payload) == expected
 
 
+@pytest.mark.parametrize(
+    ("payload", "expected"),
+    [
+        # U+001F is whitespace to Python's `strip` and not to .NET's `Trim`, so
+        # the game keeps it on the field and the model used to drop it.
+        ("diag@bob\x1f", triggers.Request("diag", "bob\x1f", None)),
+        ("say:hi\x1f@bob", triggers.Request("say", "bob", "hi\x1f")),
+        ("\x1fdiag", triggers.Request("\x1fdiag", None, None)),
+        # Not an id: the game does not trim the U+001F off the end first.
+        ("diag#r-abcd\x1f", triggers.Request("diag#r-abcd\x1f", None, None)),
+        # `ToLowerInvariant` maps one char to one char: no final sigma, and
+        # U+0130 stays as it is.
+        ("\u03a3\u0391\u03a3", triggers.Request("\u03c3\u03b1\u03c3", None, None)),
+        ("D\u0130AG", triggers.Request("d\u0130ag", None, None)),
+    ],
+)
+def test_parse_follows_dotnets_whitespace_and_casing(payload, expected):
+    """Each expected value is what the real `DevCommands.Parse` returned on
+    .NET 8 with ICU; `DevCommandsTests.TrimAndCaseAreDotNets` holds the same
+    table on that side."""
+    assert triggers.parse(payload) == expected
+
+
+def test_a_target_the_game_would_hear_intact_is_not_refused():
+    """The cost of the model trimming more than the game does: `compose` read
+    `diag@bob\\x1f` back as addressed to `bob` and refused a payload the game
+    addresses to `bob\\x1f` exactly as meant."""
+    assert compose("diag", target="bob\x1f") == "diag@bob\x1f"
+
+    # Positive control: whitespace the game DOES trim is still refused.
+    with pytest.raises(triggers.TriggerError):
+        compose("diag", target="bob\u3000")
+
+
 def test_a_missing_heartbeat_is_not_live(tmp_path):
     assert not triggers.heartbeat_is_live(tmp_path / "nothing.txt")
+
+
+def test_a_heartbeat_path_the_os_cannot_stat_is_not_live(tmp_path):
+    """`is_file` swallows only ENOENT-like errors and re-raises the rest, so a
+    name over the filesystem's limit (a long character name makes one) raised
+    `OSError` out of a function that answers with a bool."""
+    hb = tmp_path / ("a" * 300 + ".txt")
+    assert triggers.heartbeat_is_live(hb) is False
+
+    # Positive control: a real, fresh heartbeat in the same directory is live,
+    # and a directory is not a heartbeat.
+    live = tmp_path / "biomancy-hooks.txt"
+    live.write_text("world-ready: True\n")
+    assert triggers.heartbeat_is_live(live) is True
+    assert triggers.heartbeat_is_live(tmp_path) is False
 
 
 def test_a_stale_heartbeat_is_not_live(tmp_path):
