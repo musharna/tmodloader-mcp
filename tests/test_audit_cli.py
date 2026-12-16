@@ -496,11 +496,6 @@ def test_api_search_reports_truncation_when_matches_were_withheld(api_index):
     assert str(refused.value) == "'event' is not one of type, field, property, method"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="server.py:1467 api_search says truncated=True when exactly `limit` "
-    "matches exist and none was withheld",
-)
 def test_api_search_is_not_truncated_when_every_match_fits(api_index):
     more = server_mod.api_search("rain", limit=2)
     assert more["truncated"] is True
@@ -510,11 +505,6 @@ def test_api_search_is_not_truncated_when_every_match_fits(api_index):
     assert exact["truncated"] is False
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="api.py:137 api_search(limit=-1) slices [:-1]: silently drops the "
-    "last match and reports truncated=False instead of refusing",
-)
 def test_api_search_refuses_a_negative_limit(api_index):
     every = server_mod.api_search("rain", limit=40)
     assert _paths(every) == [
