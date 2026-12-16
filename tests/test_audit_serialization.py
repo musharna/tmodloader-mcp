@@ -151,7 +151,7 @@ def test_a_unicode_payload_composes_reads_back_and_lands_as_utf8(tmp_path):
     [
         "top@left",  # `@` would steal the target
         " top",  # the mod trims every field
-        "top\x1f",  # Python trims \x1f; refusing is the conservative side
+        "top\u3000",  # .NET's Trim removes U+3000 too, so the mod hears "top"
     ],
 )
 def test_an_argument_that_would_not_read_back_is_refused(argument):
@@ -164,6 +164,23 @@ def test_an_argument_that_would_not_read_back_is_refused(argument):
         triggers.compose("shot", argument="top", commands=SERVED, request_id="r-beef")
         == "shot:top#r-beef"
     )
+
+
+def test_an_information_separator_is_not_whitespace_to_the_mod():
+    """U+001F is whitespace to Python's `str.strip` but not to .NET's `Trim`,
+    which is what the mod parses with (`DevCommandsTests` asserts the real
+    runtime keeps `hi\\u001f` as the argument). The model trims as the mod does,
+    so the argument reads back whole and is composed, not refused."""
+    payload = triggers.compose(
+        "shot", argument="top\x1f", commands=SERVED, request_id="r-beef"
+    )
+    assert payload == "shot:top\x1f#r-beef"
+    assert triggers.parse(payload) == Request("shot", None, "top\x1f", "r-beef")
+    # Negative control, same field: whitespace the mod does trim is refused.
+    with pytest.raises(triggers.TriggerError, match="would not be read back"):
+        triggers.compose(
+            "shot", argument="top\u3000", commands=SERVED, request_id="r-beef"
+        )
 
 
 # ---- the player token: one name, two encoders ------------------------------
