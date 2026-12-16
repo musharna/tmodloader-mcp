@@ -335,14 +335,6 @@ def test_a_crlf_heartbeat_types_its_fields_and_leaves_the_clock_text_alone():
     assert diag.parse(not_ready)["world-ready"] is False
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=inventory.InventoryError,
-    reason=(
-        "inventory.mods refuses an enabled.json saved with a UTF-8 BOM, which "
-        "Windows editors write and tModLoader reads"
-    ),
-)
 def test_an_enabled_list_saved_with_a_bom_is_read(tmp_path):
     folder = tmp_path / "Mods"
     folder.mkdir()
@@ -361,14 +353,6 @@ def test_an_enabled_list_saved_with_a_bom_is_read(tmp_path):
 
 
 @_needs_strict_locale
-@pytest.mark.xfail(
-    strict=True,
-    raises=UnicodeDecodeError,
-    reason=(
-        "build.build decodes tModLoader's output with the locale codec, "
-        "strictly: one OEM-code-page byte raises instead of a BuildResult"
-    ),
-)
 def test_build_output_in_the_console_code_page_still_yields_a_result(tmp_path):
     cfg = _cfg(tmp_path)
     dotnet = cfg.tml_dir / "dotnet" / "dotnet.exe"
