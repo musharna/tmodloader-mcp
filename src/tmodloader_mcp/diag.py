@@ -102,11 +102,16 @@ _BOOLEAN = {"true": True, "false": False}
 #: This list can drift too — but forgetting an identifier is LOUD (the value
 #: changes shape, comparisons against the real string fail) where forgetting a
 #: counter was silent. The residual failure mode is the visible one.
+#:
+#: `world` drifted exactly that way: the shipped template and the
+#: `responder/README.md` snippet both write `world: <Main.worldName>`, and a
+#: world named `2024` or `True` came back as an int or a bool.
 _TEXT_FIELDS = frozenset(
     {
         "version",
         "tmod-md5",
         "player",
+        "world",
         "strain-readout",
         "directive",
         "shot-path",
@@ -191,6 +196,11 @@ def sections(text: str) -> dict[str, list[str]]:
 
 def side_of(parsed: dict[str, Any]) -> str:
     """Which side produced this diag: "server", "client" or "singleplayer".
+
+    Precisely: the first word of the `side` line, whatever it is, or "unknown"
+    when there is no text `side` line to read (missing, empty, absent marker,
+    or typed as a number or a boolean). The three names above are the ones the
+    mod writes; this does not check the word against them.
 
     Read from the `side` line rather than inferred from netmode, because the mod
     writes both and they are the mod's own account of itself. Inferring would
