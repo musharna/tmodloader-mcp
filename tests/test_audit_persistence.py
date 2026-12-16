@@ -452,22 +452,18 @@ def test_an_enabled_list_saved_with_a_byte_order_mark_is_read(tmp_path):
     assert inventory.mods(tmp_path) == expected
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=FileNotFoundError,
-    reason=(
-        "worlds() stats every *.wld in its sort key unguarded, so one world "
-        "that vanishes (or dangles) mid-listing fails the whole inventory"
-    ),
-)
 def test_a_world_that_cannot_be_stat_ed_does_not_sink_the_listing(tmp_path):
     """`captures.prune` documents and handles exactly this: a file listed by
     the directory scan can be gone by the time its mtime is read. `worlds()`
-    sorts with `key=lambda p: p.stat().st_mtime`, so a world deleted from the
-    game's menu between the glob and the stat - reproduced here with a
-    dangling `.wld` link, which globs and cannot be stat'ed - raises
+    once sorted with `key=lambda p: p.stat().st_mtime`, so a world deleted
+    from the game's menu between the glob and the stat - reproduced here with
+    a dangling `.wld` link, which globs and cannot be stat'ed - raised
     FileNotFoundError out of `inventory`, and the players and mods it would
-    also have listed are lost with it.
+    also have listed were lost with it.
+
+    The mtime now only orders the list: `worlds()` documents that a world it
+    cannot stat is still listed, after every world whose age is known. So the
+    dangling one is reported, last, rather than dropped or fatal.
     """
     worlds = tmp_path / "Worlds"
     worlds.mkdir()
@@ -477,7 +473,7 @@ def test_a_world_that_cannot_be_stat_ed_does_not_sink_the_listing(tmp_path):
     assert inventory.worlds(tmp_path) == [inventory.World("Kept", None)]
 
     (worlds / "Gone.wld").symlink_to(worlds / "deleted-target.wld")
-    assert [w.name for w in inventory.worlds(tmp_path)] == ["Kept"]
+    assert [w.name for w in inventory.worlds(tmp_path)] == ["Kept", "Gone"]
 
 
 # ---- api: the cached index --------------------------------------------------
