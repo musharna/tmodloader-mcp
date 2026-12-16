@@ -421,14 +421,6 @@ def test_a_corrupt_stamp_does_not_wedge_every_later_capture(tmp_path):
 # ---- inventory: files another program wrote ---------------------------------
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=inventory.InventoryError,
-    reason=(
-        "mods() refuses an enabled.json that starts with a UTF-8 BOM, which "
-        ".NET's File.ReadAllText/StreamReader strip by default"
-    ),
-)
 def test_an_enabled_list_saved_with_a_byte_order_mark_is_read(tmp_path):
     """`enabled.json` is tModLoader's file, and people edit it with Windows
     tools - PowerShell 5.1's `Set-Content -Encoding UTF8` and older Notepad
