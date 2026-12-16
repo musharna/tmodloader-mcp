@@ -19,6 +19,19 @@ keeping, not because they broke a released API.
   `UnicodeEncodeError`. The token now hashes the bytes the mod's .NET
   encoder writes for that name (U+FFFD for each unpaired surrogate), so the
   harness and the mod still name the same files (#126).
+- **One world file that cannot be statted no longer fails `inventory`.** A
+  `.wld` symlink whose target is gone, or a world deleted while the listing
+  was read, made the modification-time sort raise, so `inventory` failed as
+  an unexplained tool error, `start_a_session` called the install
+  unreadable, and `launch`'s "no world to load" refusal lost its list of
+  worlds. That world is now listed after every world whose age is known, and
+  worlds with the same modification time are ordered by name.
+- **An `enabled.json` saved with a UTF-8 byte order mark is read.** Notepad
+  and PowerShell 5 write one and tModLoader reads past it, but `inventory`
+  called the file "not valid JSON" and failed.
+- **A character file cut off before the name is reported as truncated.** A
+  `.plr` of 16 to 31 bytes was listed with "not a player file", which points
+  at the wrong fix; the error now says the header is truncated.
 - **A full disk no longer leaves a probe file in the save directory.** The
   configuration check writes a small file into `TMODLOADER_SAVE_DIR` to test
   hard-link support. When that write failed after the file had been created
