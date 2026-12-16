@@ -87,13 +87,6 @@ def _logs_dir(tml: Path) -> Path:
 # ---- triggers: the player token must match the mod's byte for byte -------
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="player_token lowercases with Python's full mapping, turning 'İ' "
-    "(U+0130) into 'i'+U+0307, while the mod's ToLowerInvariant leaves U+0130 "
-    "as is; the two sides slug 'İstanbul' differently and never meet",
-)
 def test_a_dotted_capital_i_slugs_the_way_the_mod_slugs_it():
     """The token names every reply file, so a spelling the mod does not
     write is a reply this side waits for at the wrong path until timeout.
@@ -111,13 +104,6 @@ def test_a_dotted_capital_i_slugs_the_way_the_mod_slugs_it():
     assert player_token("İstanbul") == "stanbul-ce94"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="player_token treats U+001C-U+001F as whitespace (str.strip) and "
-    "returns None, while the mod's IsNullOrWhiteSpace does not and writes "
-    "'player-<md5>'; a name of those characters is unaddressable",
-)
 def test_a_name_of_separator_controls_is_a_name_on_both_sides():
     """`str.isspace` counts the four information separators (U+001C-U+001F)
     as whitespace; .NET's `char.IsWhiteSpace` does not. Measured:
@@ -533,13 +519,6 @@ def test_a_nan_watch_budget_is_refused_rather_than_waited_out_forever(
 # ---- api: the limit is a count, not a slice ------------------------------
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=DID_NOT_RAISE,
-    reason="api.search slices scored[:limit] with no bound check, so "
-    "limit=-1 returns every match but the last (thousands, on a real index) "
-    "and api_search reports truncated=false",
-)
 def test_a_negative_search_limit_is_refused_rather_than_inverted():
     """`logs.tail` refuses a negative count for exactly this reason ("a
     negative tail is refused rather than silently inverted"); `search` has
