@@ -78,6 +78,18 @@ def _files_in(snapshot: Path) -> set[str]:
     }
 
 
+def _control(observed, expected, what: str) -> None:
+    """A POSITIVE CONTROL inside an `xfail(raises=AssertionError)` test.
+
+    Not an `assert`: `raises=AssertionError` would absorb a failing control as
+    the expected failure, so a broken legitimate path would read as the bug
+    reproducing. `pytest.fail` raises `Failed`, which is not an
+    AssertionError, so a broken control fails the test outright.
+    """
+    if observed != expected:
+        pytest.fail(f"positive control broke - {what}: {observed!r} != {expected!r}")
+
+
 # ---- saves: two processes taking or restoring at once -----------------------
 
 
@@ -109,8 +121,8 @@ def test_two_takes_of_one_label_never_publish_a_snapshot_missing_a_listed_file(
 
     # POSITIVE CONTROL: an uncontended take holds exactly what it lists.
     solo = saves.take(cfg, "solo", pids=_no_pids)
-    assert set(solo.files) == FOUR
-    assert _files_in(saves.snapshot_root(cfg) / "solo") == FOUR
+    _control(set(solo.files), FOUR, "an uncontended take's manifest")
+    _control(_files_in(saves.snapshot_root(cfg) / "solo"), FOUR, "an uncontended take")
 
     real_sources = saves._sources
     seen = {"outer": True}
@@ -185,17 +197,33 @@ def test_two_overlapping_restores_both_complete(tmp_path, monkeypatch):
         return real_replace(self, target)
 
     monkeypatch.setattr(Path, "replace", interleaved)
-    first = saves.restore(cfg, "one", pids=_no_pids)
+    # CAUGHT, NOT LEFT TO PROPAGATE: under the bug this call is the one that
+    # raises, and a bare call would make every check below it - the positive
+    # control included - dead code on exactly the runs that reproduce it.
+    try:
+        first = saves.restore(cfg, "one", pids=_no_pids)
+        refused = None
+    except saves.SaveError as raised:
+        first, refused = None, raised
     monkeypatch.setattr(Path, "replace", real_replace)
 
     if armed["on"]:
         pytest.fail("the record write was never intercepted - the hook point moved")
 
-    # POSITIVE CONTROL: the overlapping restore itself ran to completion.
+    # POSITIVE CONTROL, checked whatever A did: the overlapping restore B ran
+    # to completion and put back the snapshot it was asked for.
     assert [r.label for r in other] == ["two"]
     assert set(other[0].files) == FOUR
+    assert other[0].undo == saves.BEFORE_RESTORE
 
-    assert first.label == "one"
+    # THE BUG, and only the stated one: any other refusal is a real failure.
+    if refused is not None:
+        if "could not record the restore of 'one'" not in str(refused):
+            pytest.fail(f"A refused for an unexpected reason: {refused}")
+        raise refused
+
+    # A did not refuse, so what it promised must be on disk.
+    assert first is not None and first.label == "one"
     assert (cfg.save_dir / "Worlds" / f"{WORLD}.wld").read_bytes() == b"wld-v1"
     assert saves.restore_state(cfg) == {
         "state": "restored",
@@ -232,7 +260,7 @@ def test_a_racing_claim_probe_never_pins_a_false_verdict(tmp_path, monkeypatch):
     solo = tmp_path / "solo"
     solo.mkdir()
     config_mod._claim_support.cache_clear()
-    assert config_mod._claim_support(str(solo)) is None
+    _control(config_mod._claim_support(str(solo)), None, "a solo probe")
 
     raced = tmp_path / "raced"
     raced.mkdir()
@@ -291,11 +319,17 @@ def test_a_racing_claim_probe_never_pins_a_false_verdict(tmp_path, monkeypatch):
             pytest.fail(f"a probe thread never finished: {verdicts}")
         if not b_wrote.is_set():
             pytest.fail("probe B never reached its link - the hook point moved")
-        assert verdicts["probe-A"] is None
-        assert config_mod._claim_support(str(raced)) is None, (
-            "a directory that links fine is cached as unable to"
-        )
-        assert verdicts["probe-B"] is None
+        # POSITIVE CONTROL, before anything the bug decides: the probe that
+        # was not interfered with answered correctly.
+        _control(verdicts["probe-A"], None, "the undisturbed probe A")
+
+        # THE BUG, as ONE comparison: B's own verdict and the cached one are
+        # both evaluated and reported together, so neither check is dead code
+        # behind the other on the runs that reproduce the race.
+        assert (verdicts["probe-B"], config_mod._claim_support(str(raced))) == (
+            None,
+            None,
+        ), "a directory that links fine was judged, and cached, as unable to"
     finally:
         config_mod._claim_support.cache_clear()
 
