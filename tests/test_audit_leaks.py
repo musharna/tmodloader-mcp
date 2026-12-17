@@ -374,14 +374,6 @@ def test_a_failed_index_build_leaves_no_partial_index_in_the_cache(
 # ---- temp files left by a write that fails -----------------------------------
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "config._claim_support leaves its probe file in the save directory "
-        "when writing it fails (disk full): the unlink is in a finally that "
-        "the write is outside of"
-    ),
-)
 def test_a_claim_probe_that_cannot_write_leaves_nothing_in_the_save_dir(tmp_path):
     out = _in_child(
         """
