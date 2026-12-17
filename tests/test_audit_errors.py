@@ -17,8 +17,8 @@ or a build execute (`powershell.exe`, `dotnet.exe`) are tiny shell scripts that
 are really executed.
 
 THE `xfail(strict=True)` TESTS ARE BUGS. Each reproduces a defect found in this
-audit and fails today for the reason in its `reason=`. (Three more were found
-and have since been fixed on master; their tests stay, unmarked.) Strict, so a fix that
+audit and fails today for the reason in its `reason=`. (Five more were found
+and have since been fixed; their tests stay, unmarked.) Strict, so a fix that
 lands without removing the marker turns the suite red and the marker has to go.
 No source module was edited by this audit; the fixes are left to the modules'
 owners.
@@ -375,12 +375,11 @@ def test_wait_until_refuses_a_negative_poll_by_name(monkeypatch):
     assert taken == [], "the game was asked before the argument was checked"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="log_watch(poll=-1) reads the log, then fails with time.sleep's "
-    "'sleep length must be non-negative', which names neither `poll` nor -1",
-)
 def test_log_watch_refuses_a_negative_poll_by_name(served):
+    """Was a bug when this audit ran (log_watch(poll=-1) read the log, then
+    failed with time.sleep's 'sleep length must be non-negative', which named
+    neither `poll` nor -1); fixed by #133, kept as a regression test at the
+    MCP boundary."""
     _log(served, "client.log", "boot\n")
 
     # Positive control: zero budget still gets one look, and reports it.
@@ -418,13 +417,11 @@ def test_api_search_refuses_a_negative_limit(served, tmp_path, monkeypatch):
     assert "-1" in text
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="logs(previous=True) on a truncated newest archive raises "
-    "zipfile.BadZipFile ('File is not a zip file'): masked at the MCP "
-    "boundary and never names the archive",
-)
 def test_a_corrupt_archive_is_refused_naming_the_archive(served):
+    """Was a bug when this audit ran (logs(previous=True) on a truncated newest
+    archive raised zipfile.BadZipFile, masked at the MCP boundary and never
+    naming the archive); fixed by #133, kept as a regression test at the MCP
+    boundary."""
     old = logs_mod.directory(served.tml_dir) / logs_mod.ARCHIVE_DIR
     old.mkdir()
     good = old / "2026-12-14_10-00-00.zip"
