@@ -17,7 +17,8 @@ or a build execute (`powershell.exe`, `dotnet.exe`) are tiny shell scripts that
 are really executed.
 
 THE `xfail(strict=True)` TESTS ARE BUGS. Each reproduces a defect found in this
-audit and fails today for the reason in its `reason=`. Strict, so a fix that
+audit and fails today for the reason in its `reason=`. (Three more were found
+and have since been fixed on master; their tests stay, unmarked.) Strict, so a fix that
 lands without removing the marker turns the suite red and the marker has to go.
 No source module was edited by this audit; the fixes are left to the modules'
 owners.
@@ -292,7 +293,9 @@ def test_api_search_names_an_unknown_kind_and_an_empty_query(
     assert got["indexed"] == 1
 
 
-# ==== bugs: each fails today for the reason in its marker ===================
+# ==== bugs: a strict xfail fails today for the reason in its marker ========
+# The three tests here without a marker were bugs when the audit ran and were
+# fixed on master since; they stay as regression tests.
 
 
 @pytest.mark.xfail(
@@ -395,12 +398,10 @@ def test_log_watch_refuses_a_negative_poll_by_name(served):
     assert "-1" in text
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="api.search(limit=-1) slices scored[:-1] and returns every match but "
-    "the last, reported as not truncated, instead of refusing the limit",
-)
 def test_api_search_refuses_a_negative_limit(served, tmp_path, monkeypatch):
+    """Was a bug when this audit ran (api.search sliced `scored[:-1]` and
+    returned every match but the last); fixed on master, kept as a regression
+    test at the MCP boundary."""
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
     served.tml_dll.write_bytes(b"")
     index = api_mod.index_path_for(served)
@@ -446,13 +447,10 @@ def test_a_corrupt_archive_is_refused_naming_the_archive(served):
     assert torn.name in _refusal("logs", {"name": "client.log", "previous": True})
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="saves.take creates its staging directory outside the try that turns "
-    "OSError into SaveError, so a failed mkdir escapes raw and is masked "
-    "at the MCP boundary",
-)
 def test_a_snapshot_that_cannot_stage_is_refused_by_name(served):
+    """Was a bug when this audit ran (saves.take made its staging directory
+    outside the try that turns OSError into SaveError); fixed on master, kept
+    as a regression test at the MCP boundary."""
     (served.save_dir / "Worlds" / "W.wld").write_bytes(b"world-v1")
 
     # Positive control: an ordinary snapshot is taken.
@@ -472,13 +470,10 @@ def test_a_snapshot_that_cannot_stage_is_refused_by_name(served):
     assert "'post'" in _refusal("save_snapshot", {"label": "post"})
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="build() lets subprocess.run's OSError escape when dotnet.exe cannot "
-    "be started (FileNotFoundError), so build_mod is a masked crash rather "
-    "than a refusal naming the path",
-)
 def test_a_build_whose_dotnet_cannot_start_is_refused_naming_it(served):
+    """Was a bug when this audit ran (build() let Popen's FileNotFoundError
+    escape, a masked crash at the boundary); fixed on master, kept as a
+    regression test."""
     dotnet = served.tml_dir / "dotnet" / "dotnet.exe"
     _script(dotnet, "echo 'Compilation finished with 0 errors and 0 warnings'")
 
