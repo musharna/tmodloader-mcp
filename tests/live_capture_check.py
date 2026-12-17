@@ -75,7 +75,7 @@ def win_to_wsl(win: str) -> Path:
     The mod reports the path Terraria used, which is a Windows path even though
     nothing on this side can open one.
     """
-    drive = re.match(r"^([A-Za-z]):\\(.*)$", win)
+    drive = re.match(r"^([A-Za-z]):\\(.*)\Z", win)
     if not drive:
         return Path(win)
     return Path(f"/mnt/{drive.group(1).lower()}/" + drive.group(2).replace("\\", "/"))

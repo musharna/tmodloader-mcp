@@ -15,6 +15,7 @@ about the exit code, which tModLoader does not use reliably here.
 
 from __future__ import annotations
 
+import math
 import re
 import subprocess
 from dataclasses import dataclass
@@ -114,10 +115,18 @@ def build(cfg: Config, *, timeout: float = 600.0) -> BuildResult:
             "hand `-build`. Set TMODLOADER_MOD_SOURCE_WIN."
         )
 
+    if not math.isfinite(timeout):
+        # Refused before spawning: `subprocess.run` cannot wait for these, and
+        # learns so only inside `communicate`, after the build has started -
+        # infinity as an `OverflowError`, NaN as "cannot convert float NaN to
+        # integer", both about integers rather than about the timeout.
+        raise ValueError(f"timeout must be a finite number of seconds, not {timeout!r}")
+
+    dotnet = cfg.tml_dir / "dotnet" / "dotnet.exe"
     try:
         proc = subprocess.run(
             [
-                str(cfg.tml_dir / "dotnet" / "dotnet.exe"),
+                str(dotnet),
                 "tModLoader.dll",
                 "-server",
                 "-build",
@@ -125,12 +134,28 @@ def build(cfg: Config, *, timeout: float = 600.0) -> BuildResult:
             ],
             cwd=str(cfg.tml_dir),
             capture_output=True,
-            text=True,
+            # The bytes come from a Windows process in its console's code page,
+            # not necessarily UTF-8, and one accented folder name must not turn
+            # a finished build into a codec error. Every marker read below is
+            # ASCII, which this cannot damage.
+            encoding="utf-8",
+            errors="replace",
             timeout=timeout,
             # Success is read from the OUTPUT, not the exit code, which is not
             # reliable here - so a non-zero exit must not raise past the parser.
             check=False,
         )
+    except OSError as cannot:
+        # `check` looks for tModLoader.dll, not for the dotnet that runs it,
+        # and WSL interop can be off. Raised as the config problem it is,
+        # naming the file, rather than as an OSError the server does not
+        # surface (it surfaces RuntimeError and ValueError only).
+        raise ConfigError(
+            f"could not run {dotnet} to build: {cannot}. tModLoader installs "
+            "its own dotnet when it is first launched, so a never-launched "
+            "install may not have it yet; otherwise check that WSL can run "
+            "Windows executables."
+        ) from cannot
     except subprocess.TimeoutExpired:
         return BuildResult(
             ok=False,

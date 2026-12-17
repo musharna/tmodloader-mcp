@@ -11,6 +11,14 @@ keeping, not because they broke a released API.
 
 ## [Unreleased]
 
+### Changed
+
+- **Whole-value patterns end in `\Z`, not `$`.** Without MULTILINE, `$` also
+  matches before a trailing newline. The diag line and counter patterns, and
+  the drive-path match in `tests/live_capture_check.py`, now say what they
+  mean; no reachable input changes, because every string they see has already
+  been split on newlines (musharna/repo-template#70).
+
 ### Fixed
 
 - **A character name holding an unpaired surrogate no longer crashes the
@@ -19,6 +27,169 @@ keeping, not because they broke a released API.
   `UnicodeEncodeError`. The token now hashes the bytes the mod's .NET
   encoder writes for that name (U+FFFD for each unpaired surrogate), so the
   harness and the mod still name the same files (#126).
+- **`build_mod` and `restart` no longer turn a finished build into a codec
+  error.** tModLoader's output is decoded as UTF-8 with replacement, so a
+  byte from a Windows code page (an accented mod or folder name) no longer
+  raises `UnicodeDecodeError` after the build has completed.
+- **A `dotnet.exe` that cannot start is reported, naming the file.** A
+  missing, non-executable or unrunnable `dotnet/dotnet.exe` raised an
+  `OSError` that the server does not surface, so the caller saw only "Error
+  executing tool build_mod"; it is now a configuration refusal with the path.
+- **A build timeout of infinity or NaN is refused before anything starts**,
+  instead of spawning the build and failing inside `subprocess` with an
+  integer-conversion error.
+- **`diag` returns a world's name as text, whatever the name looks like.**
+  The shipped template writes `world: <name>`, and a world named `2024` came
+  back as the number 2024 and one named `True` as a boolean, so the field no
+  longer matched the world it named. `world` now stays text like `player` and
+  `version`; `NONE` still reads as null.
+- **`heartbeat` no longer fails outright when one heartbeat file cannot be
+  stat'd.** A permission-denied heartbeat raised `PermissionError` out of the
+  whole tool (every client and the server), because `Path.is_file()` re-raises
+  that errno on Python 3.12 and 3.13 before the read's own guard could run. That
+  one entry is now reported as present but unreadable, and the rest of the
+  listing reads normally. A symlink loop under the heartbeat's name is reported
+  the same way instead of as "no heartbeat on disk, the mod is not loaded".
+- **An empty heartbeat older than 45 seconds is diagnosed as stale, not
+  "unreadable".** The mod's write truncates the file before filling it, so a
+  game killed mid-write leaves an empty heartbeat; its age still says the game
+  is gone, and the diagnosis now says so. A fresh empty file (a read that
+  landed mid-write) is still "present but unreadable".
+- **`api_search` ranks a nested type as an exact hit on its own name.**
+  .NET names a nested type `Outer+Inner` (`Terraria.NPC+HitInfo`); its
+  short name was taken as `NPC+HitInfo`, so searching `HitInfo` sorted it
+  below shorter paths that merely contain the word.
+- **`api_search` refuses a negative `limit`** instead of returning every
+  match but the last.
+- **The API index cache honours the XDG rules for `XDG_CACHE_HOME`.** An
+  empty or relative value put the cache under the server's working
+  directory; it now falls back to `~/.cache`, as the spec says.
+- **A missing `tModLoader.dll` is always refused by `api_search`.** The
+  cache key and the presence check came from two separate looks at the DLL,
+  so an install appearing between them built an index keyed to no assembly,
+  which then answered for a missing DLL.
+- **A file named `dotnet` in the working directory is no longer taken for
+  the .NET SDK**, so the refusal that says to install one reaches the caller.
+- **Indexer output that is not valid UTF-8 no longer hides the failure.**
+  It escaped as `UnicodeDecodeError`, which the MCP boundary masks, instead
+  of an `api_search` refusal carrying the indexer's output.
+- The index parser splits lines only at a newline, so a U+2028 or similar
+  character inside a line no longer invents a member the index never listed.
+- **A command summary containing a tab is now read in full.** The mod keeps
+  tabs in a summary, and the command list parser kept only the text before
+  the first one. The summary is now the rest of the line, as the parser's
+  docstring always said.
+- **A command list deleted while it was being read now reports no
+  responder.** `<mod>-commands.txt` is shared, and any session's launch
+  clears it. If that happened between the existence check and the read, the
+  `commands` tool raised a read error (which it reserves for a version
+  mismatch) instead of reporting `responder: false`.
+- **Rendering a prompt while a tool runs can no longer leave every tool
+  refusing.** The `diagnose_silence` and `start_a_session` prompts checked the
+  configuration outside the lock the tools share, so on a fresh server a prompt
+  and a tool could run the save directory's link probe at the same moment,
+  delete each other's probe file, and cache "cannot support an exclusive claim"
+  for the life of the process. Every tool then answered "configuration is
+  unusable" until the server was restarted. The check now runs one at a time.
+- `api_search` reported `truncated: true` whenever the number of matches
+  equalled `limit`, including when every match had been returned (and for
+  `limit=0` with no matches at all). It is now true only when matches were
+  left out.
+- `api_search` read its index with the locale's encoding, though the indexer
+  writes UTF-8, so a server started under a non-UTF-8 locale (for example
+  `LC_ALL=C` with locale coercion off) refused every search once the index held
+  one non-ASCII character. It is read as UTF-8 now.
+- **A character name containing `İ` (U+0130), or made only of U+001C-U+001F
+  and spaces, now gets the same file token the mod uses.** The harness
+  lowercased and trimmed with Python's rules where the mod uses .NET's: `İlker`
+  was `i-lker-34de` here and `lker-34de` in the mod, so every request waited
+  on a file the mod never wrote. The trigger payload check uses the same .NET
+  rules, so a target ending in U+001F is no longer refused as malformed.
+- A heartbeat path the OS refuses to stat (for example a name longer than the
+  filesystem allows) is now reported as not live instead of raising `OSError`.
+- **One world file that cannot be statted no longer fails `inventory`.** A
+  `.wld` symlink whose target is gone, or a world deleted while the listing
+  was read, made the modification-time sort raise, so `inventory` failed as
+  an unexplained tool error, `start_a_session` called the install
+  unreadable, and `launch`'s "no world to load" refusal lost its list of
+  worlds. That world is now listed after every world whose age is known, and
+  worlds with the same modification time are ordered by name.
+- **An `enabled.json` saved with a UTF-8 byte order mark is read.** Notepad
+  and PowerShell 5 write one and tModLoader reads past it, but `inventory`
+  called the file "not valid JSON" and failed.
+- **A character file cut off before the name is reported as truncated.** A
+  `.plr` of 16 to 31 bytes was listed with "not a player file", which points
+  at the wrong fix; the error now says the header is truncated.
+- **A `NaN` timeout, `poll` or `settle` is refused before anything happens.**
+  Every wait ends on a comparison that NaN never satisfies, so `trigger`,
+  `diag`, `shot` or `wait_until` against a busy trigger waited forever, `stop`
+  polled a process that would not die forever, a free trigger was left
+  holding a request nobody collected, and `launch`/`join` started game
+  processes only to kill them. MCP clients can send `NaN`; it is now refused
+  with a message naming the argument. Infinity is still accepted.
+- **A capture stamp holding `nan` or `inf` no longer fails every capture.**
+  The shared stamp file was parsed and then floored, and flooring a
+  non-finite number raised, so one such value blocked captures from every
+  session until the file was deleted. It is now ignored like any other
+  unreadable stamp.
+- **A reply file that disappears or is locked while a call waits on it is
+  waited for, not a crash.** Reading it raised a raw `OSError`, which the MCP
+  layer reports as an internal error and `wait_until` did not catch. The call
+  now keeps waiting and, if the file never becomes readable, times out with
+  the usual refusal, saying a read failed.
+- **`shot` refuses a drop-box file that cannot be a PNG at once, however
+  short.** A file of fewer than eight bytes that did not start like a PNG was
+  waited on for the whole timeout and then described as "an incomplete PNG".
+- **`launch` and `join` refuse a character name that UTF-8 cannot encode** (a
+  lone surrogate). Every request failed on the trigger write with a codec
+  error, or the client started under a name no character holds and the
+  readiness wait timed out.
+- **A full disk no longer leaves a probe file in the save directory.** The
+  configuration check writes a small file into `TMODLOADER_SAVE_DIR` to test
+  hard-link support. When that write failed after the file had been created
+  (a full disk fails on the write, not the open), the file
+  `.tmodloader-mcp-claimprobe-<pid>` was left behind. It is now removed
+  whichever step fails.
+- **`TMODLOADER_MOD_SOURCE_WIN` is compared the way Windows compares
+  paths.** Written with forward slashes (`C:/Mods/Yours`), doubled
+  separators or a `.`/`..` step, it was reported as naming a different
+  directory from `TMODLOADER_MOD_SOURCE`, and that report stops every tool.
+  The reverse also happened: `Straße` and `STRASSE`, two directories on
+  NTFS, were called one, so a real mismatch went unreported.
+- **A mod source path with `..` that leaves its drive is translated to the
+  right drive.** `/mnt/c/../d/Mods/Yours` (which WSL reads as
+  `/mnt/d/Mods/Yours`) was turned into `C:\..\d\Mods\Yours`, which
+  Windows reads as `C:\d\Mods\Yours`, so `build_mod` would build from a
+  different directory. The `..` is now resolved before translating.
+- **`save_restore` with `world` in another casing no longer loses the live
+  world.** The restore accepted `MyWorld.wld` for a snapshot of `myworld`
+  but then took its undo, and chose what to remove, under the caller's
+  spelling: on a case-sensitive disk the played world was overwritten with
+  no copy in the undo; on NTFS the world just put back was deleted as a
+  file the snapshot "does not hold". It now acts on the snapshot's spelling.
+- **A snapshot copied or renamed by hand answers to its directory's name.**
+  It was listed under the label in its manifest, and the restore latch then
+  compared the save with that other directory: the second restore of the
+  copy re-took `auto-before-restore` and the original save was lost.
+- **`save_restore` refuses a snapshot that is missing a file it lists**,
+  before anything is written, instead of putting back the rest and
+  reporting success. A snapshot that had lost its `.twld` put an old `.wld`
+  back beside a newer `.twld`. A snapshot listing no files is refused the
+  same way, before an undo is taken.
+- **One unreadable manifest no longer breaks `save_snapshots` and every
+  `save_restore`.** A number too large for Python's int/float or nesting
+  deeper than the JSON decoder recurses escaped `read`; it now reads as an
+  untrustworthy snapshot, absent like any other.
+- **A malformed restore record is refused as unreadable** (a `from` or
+  `undo` that is not a label, or nesting too deep), instead of crashing the
+  next restore with a `TypeError` or reading a manifest outside the
+  snapshot folder.
+- A snapshot folder that cannot be created (an unwritable root, or a file
+  in its place) is reported as `could not take the snapshot`, not as a bare
+  OS error the server surfaced as a crash.
+- `saves.forget` reports a deletion that fails partway instead of claiming
+  success, and removes the manifest first so a half-deleted snapshot is
+  never readable.
 
 ## [0.8.0] - 2026-11-19
 
