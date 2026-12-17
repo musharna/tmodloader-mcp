@@ -7,6 +7,9 @@ that RESOLVES, passes every check, and drives the wrong thing.
 from __future__ import annotations
 
 import errno
+import os
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -675,3 +678,343 @@ def test_the_platform_check_is_silent_when_the_tools_are_there(tmp_path):
     env.update(windows_tools(tmp_path))
 
     assert config.check(config.load(env)) == []
+
+
+# --- review 2026-12-15: edges the module got wrong --------------------------
+
+
+def test_a_probe_write_that_fails_part_way_leaves_nothing_behind(tmp_path):
+    """A WRITE THAT FAILS AFTER `open` HAS ALREADY CREATED THE FILE.
+
+    A full disk does not refuse `open(..., "w")`: the empty file is created,
+    and the failure arrives on the write or the flush at close. The probe's
+    cleanup only covered what came AFTER the write, so that failure left
+    `.tmodloader-mcp-claimprobe-<pid>` in the user's save directory - one
+    more per server process, on exactly the disk that had no room.
+
+    Driven for real, not by a stand-in `write_text`: a file-size limit of zero
+    makes the kernel create the file and then refuse the first byte with
+    EFBIG, the same create-then-fail shape ENOSPC has. In a child process so
+    the limit cannot touch this one.
+    """
+    save = tmp_path / "save"
+    save.mkdir()
+    script = (
+        "import resource, signal, sys\n"
+        "from tmodloader_mcp import config\n"
+        "signal.signal(signal.SIGXFSZ, signal.SIG_IGN)\n"
+        "_, hard = resource.getrlimit(resource.RLIMIT_FSIZE)\n"
+        "resource.setrlimit(resource.RLIMIT_FSIZE, (0, hard))\n"
+        "try:\n"
+        "    config._claim_support(sys.argv[1])\n"
+        "except config._ProbeWriteFailed as failed:\n"
+        "    print('write-failed', failed.errno)\n"
+        "else:\n"
+        "    print('no-failure')\n"
+    )
+
+    ran = subprocess.run(
+        [sys.executable, "-c", script, str(save)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert ran.returncode == 0, ran.stderr
+    # The failure really happened, and as the write failure it is - not as a
+    # link verdict, and not as an unhandled exception.
+    assert ran.stdout.split() == ["write-failed", str(errno.EFBIG)], ran.stdout
+    assert sorted(p.name for p in save.iterdir()) == [], (
+        f"probe litter left by a failed write: {list(save.iterdir())}"
+    )
+
+    # Positive control, same directory: with room to write, the probe passes
+    # and still cleans up after itself.
+    config._claim_support.cache_clear()
+    assert config._claim_support(str(save)) is None
+    assert list(save.iterdir()) == []
+
+
+def _source_win_problems(source: str, source_win: str) -> list[str]:
+    cfg = config.load(
+        {
+            "TMODLOADER_SAVE_DIR": "/nowhere",
+            "TMODLOADER_MOD_SOURCE": source,
+            "TMODLOADER_MOD_SOURCE_WIN": source_win,
+        }
+    )
+    return config._windows_source_problems(cfg)
+
+
+@pytest.mark.parametrize(
+    "spelling",
+    [
+        "C:/Mods/Yours",  # Windows takes `/` as a separator
+        "C:\\Mods\\\\Yours",  # a doubled separator
+        "C:\\Mods\\.\\Yours",
+        "C:\\Mods\\Theirs\\..\\Yours",
+        "c:\\mods\\yours\\",  # the two the old comparison already handled
+    ],
+)
+def test_one_directory_spelled_another_windows_way_is_not_a_mismatch(spelling):
+    """A FALSE "THOSE NAME TWO DIRECTORIES" STOPS EVERY TOOL.
+
+    `check` runs on every call, so a mismatch it invents is a server that
+    refuses all work over a directory that is fine. `C:/Mods/Yours` is how
+    many people write a Windows path, Windows reads it as `C:\\Mods\\Yours`,
+    and so does tModLoader's `-build`; the comparison knew only case and a
+    trailing backslash.
+    """
+    assert _source_win_problems("/mnt/c/Mods/Yours", spelling) == []
+
+    # Negative control in the same test: a different directory, however it is
+    # spelled, is still reported.
+    assert _source_win_problems("/mnt/c/Mods/Yours", spelling.replace("ours", "ou"))
+
+
+def test_a_mismatch_hidden_by_unicode_case_folding_is_still_reported():
+    """NTFS IS CASE-INSENSITIVE BY A ONE-FOR-ONE TABLE, NOT BY CASE FOLDING.
+
+    Its upcase table maps each UTF-16 unit to exactly one unit, so it cannot
+    make `ß` equal `SS`: `Straße` and `STRASSE` are two directories side by
+    side. `str.casefold` maps `ß` to `ss`, so the comparison called them one,
+    and the check built to catch "every tool drives one mod while build_mod
+    compiles another" let exactly that through.
+    """
+    problems = _source_win_problems("/mnt/c/Mods/Straße", r"C:\Mods\STRASSE")
+    assert problems and "STRASSE" in problems[0], problems
+
+    ligature = _source_win_problems("/mnt/c/Mods/ﬁle", r"C:\Mods\file")
+    assert ligature, "U+FB01 and 'fi' are two names on NTFS"
+
+    # Positive control: ordinary case differences, accented letters included,
+    # are one name on Windows and must stay silent.
+    assert _source_win_problems("/mnt/c/Mods/Straße", r"C:\MODS\STRAßE") == []
+    assert _source_win_problems("/mnt/c/Mods/Éclair", r"C:\mods\éCLAIR") == []
+
+
+def test_a_parent_step_out_of_a_drive_mount_lands_on_the_right_drive():
+    """`..` IS RESOLVED BY WHOEVER READS THE PATH, AND THE TWO READERS DIFFER.
+
+    WSL reads `/mnt/c/../d/Mods/Yours` as `/mnt/d/Mods/Yours`. Translated
+    before resolving, it became `C:\\..\\d\\Mods\\Yours`, which Windows reads
+    as `C:\\d\\Mods\\Yours` - another drive, a directory nobody named.
+    """
+    assert config.windows_path_for(Path("/mnt/c/../d/Mods/Yours")) == r"D:\Mods\Yours"
+    # Stepping out of the drives altogether is not a drive path at all.
+    assert config.windows_path_for(Path("/mnt/c/..")) is None
+    assert config.windows_path_for(Path("/mnt/c/../wsl/x")) is None
+
+    # Positive control: a `..` that stays on the drive still translates, to the
+    # directory Windows itself would resolve it to.
+    assert config.windows_path_for(Path("/mnt/c/Mods/Theirs/../Yours")) == (
+        r"C:\Mods\Yours"
+    )
+
+
+def test_a_directory_named_drive_letter_newline_is_not_a_drive():
+    r"""`$` in a Python regex also matches just BEFORE a trailing newline.
+
+    So `/mnt/c\n` - a directory whose name is "c" and a newline - matched the
+    drive-mount pattern and came back as `C:\` plus a newline. `MOD_NAME` in
+    triggers.py anchors with `\Z` for this reason; this pattern did not.
+    """
+    assert config.windows_path_for(Path("/mnt/c\n")) is None
+    assert config.windows_path_for(Path("/mnt/c\n/Mods")) is None
+
+    # Positive control: the bare drive mount still is one.
+    assert config.windows_path_for(Path("/mnt/c")) == "C:\\"
+
+
+def test_an_empty_artifact_name_gets_no_server_tag():
+    """MIRRORS `DevArtifacts.ForSide`, WHICH RETURNS AN EMPTY NAME AS GIVEN.
+
+    The C# side guards this on purpose (DevArtifactsTests: "EmptyAndNull
+    StayThatWay"): `-server` alone is a real, plausible-looking file in the
+    save directory. This side tagged it anyway, so the two disagreed about the
+    one name whose disagreement the C# test exists to forbid.
+    """
+    cfg = config.Config(
+        tml_dir=Path("/t"),
+        save_dir=Path("/s"),
+        mod_source=Path("/m"),
+        mod_source_win=None,
+        mod_name="m",
+        world_win=None,
+        taskkill=Path("/k"),
+        tasklist=Path("/l"),
+        powershell=Path("/p"),
+    )
+
+    assert cfg.artifact("", server=True) == cfg.artifact("", server=False)
+    assert cfg.artifact("", server=True) == Path("/s")
+
+    # Positive control: real names are still tagged before the extension, and
+    # an extensionless one at the end, exactly as DevArtifactsTests pins.
+    assert cfg.artifact("m-hooks.txt", server=True) == Path("/s/m-hooks-server.txt")
+    assert cfg.artifact("m-hooks.txt", server=False) == Path("/s/m-hooks.txt")
+    assert cfg.artifact("m-trigger", server=True) == Path("/s/m-trigger-server")
+
+
+# --- check, one break at a time ---------------------------------------------
+
+
+def _break_tml_dir(env, tmp_path):
+    env["TMODLOADER_DIR"] = str(tmp_path / "no-tml")
+    return "no tModLoader install at"
+
+
+def _break_tml_dll(env, tmp_path):
+    (Path(env["TMODLOADER_DIR"]) / "tModLoader.dll").unlink()
+    return "holds no tModLoader.dll"
+
+
+def _break_save_dir(env, tmp_path):
+    env["TMODLOADER_SAVE_DIR"] = str(tmp_path / "no-saves")
+    return "no save directory at"
+
+
+def _break_mod_source(env, tmp_path):
+    env["TMODLOADER_MOD_SOURCE"] = str(tmp_path / "NoMod")
+    return "no mod source at"
+
+
+def _break_build_txt(env, tmp_path):
+    (Path(env["TMODLOADER_MOD_SOURCE"]) / "build.txt").unlink()
+    return "has no build.txt"
+
+
+def _break_mod_name(env, tmp_path):
+    env["TMODLOADER_MOD_NAME"] = "My-Mod"
+    return "TMODLOADER_MOD_NAME is 'My-Mod'"
+
+
+BREAKS = [
+    _break_tml_dir,
+    _break_tml_dll,
+    _break_save_dir,
+    _break_mod_source,
+    _break_build_txt,
+    _break_mod_name,
+]
+
+
+@pytest.mark.parametrize("brk", BREAKS, ids=lambda f: f.__name__)
+def test_each_broken_path_is_reported_alone_and_by_its_own_name(tmp_path, brk):
+    """ONE BREAK, ONE PROBLEM. A check that reported every problem whatever
+    was broken, or the wrong one, would pass a test that only asked for "some
+    problem". Positive control first, on the same install."""
+    config._claim_support.cache_clear()
+    env = {**_install(tmp_path), **windows_tools(tmp_path)}
+    assert config.check(config.load(env)) == []
+
+    expected = brk(env, tmp_path)
+    problems = config.check(config.load(env))
+
+    assert len(problems) == 1, problems
+    assert expected in problems[0], problems
+
+
+def test_a_probe_write_failure_is_reported_by_check_as_possibly_transient(
+    tmp_path, monkeypatch
+):
+    """`check` turns `_ProbeWriteFailed` into a problem rather than letting it
+    escape: `_cfg` only formats what `check` RETURNS, so a raise here would
+    reach the client as a traceback. The real create-then-fail write is driven
+    in test_a_probe_write_that_fails_part_way_leaves_nothing_behind; this is
+    the reporting half."""
+    config._claim_support.cache_clear()
+    env = {**_install(tmp_path), **windows_tools(tmp_path)}
+    real_write_text = Path.write_text
+    full = True
+
+    def write_text(self, *args, **kwargs):
+        if full and self.name.startswith(".tmodloader-mcp-claimprobe-"):
+            raise OSError(errno.ENOSPC, "No space left on device")
+        return real_write_text(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "write_text", write_text)
+
+    problems = config.check(config.load(env))
+    assert len(problems) == 1, problems
+    assert "cannot write into" in problems[0]
+    assert "No space left on device" in problems[0]
+    assert "transient" in problems[0]
+
+    # Positive control: room again, and the very next check is clean.
+    full = False
+    assert config.check(config.load(env)) == []
+
+
+def test_an_unclaimable_save_dir_is_reported_by_check(tmp_path, monkeypatch):
+    config._claim_support.cache_clear()
+    env = {**_install(tmp_path), **windows_tools(tmp_path)}
+    assert config.check(config.load(env)) == []  # positive control
+
+    config._claim_support.cache_clear()
+
+    def refuses(src, dst):
+        raise OSError(errno.EPERM, "Operation not permitted")
+
+    monkeypatch.setattr(config.os, "link", refuses)
+
+    problems = config.check(config.load(env))
+    assert len(problems) == 1, problems
+    assert "cannot support an exclusive claim" in problems[0]
+    assert "Operation not permitted" in problems[0]
+
+
+def test_a_leftover_probe_from_a_killed_process_is_still_a_pass(tmp_path):
+    """A process killed mid-probe leaves `<stem>.claim` behind, and a later
+    process with the same pid finds it. Linking onto it is REFUSED, which is
+    the property under test, so that is a pass and not a fault - and the
+    leftover is cleaned up rather than kept forever."""
+    config._claim_support.cache_clear()
+    stem = f".tmodloader-mcp-claimprobe-{os.getpid()}"
+    (tmp_path / f"{stem}.claim").write_text("left by a killed process")
+    (tmp_path / "keep.wld").write_text("the user's world")
+
+    assert config._claim_support(str(tmp_path)) is None
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["keep.wld"]
+
+
+def test_a_second_link_that_fails_otherwise_is_a_diagnosis(tmp_path, monkeypatch):
+    """The second link must REFUSE (EEXIST). Any other error - the filesystem
+    dropping out between the two links - proves nothing about exclusivity and
+    is reported with its reason, not taken as a pass."""
+    config._claim_support.cache_clear()
+    real = config.os.link
+    calls = 0
+
+    def second_fails(src, dst):
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise OSError(errno.EIO, "Input/output error")
+        return real(src, dst)
+
+    monkeypatch.setattr(config.os, "link", second_fails)
+
+    problem = config._claim_support(str(tmp_path))
+    assert problem is not None and "Input/output error" in problem
+    assert list(tmp_path.iterdir()) == []
+
+    # Positive control: the same real link, both times, is a pass.
+    config._claim_support.cache_clear()
+    monkeypatch.setattr(config.os, "link", real)
+    assert config._claim_support(str(tmp_path)) is None
+
+
+def test_the_derived_paths_hang_off_the_configured_ones():
+    cfg = config.load(
+        {
+            "TMODLOADER_DIR": "/mnt/d/tML",
+            "TMODLOADER_MOD_SOURCE": "/mnt/c/Mods/Yours",
+        }
+    )
+
+    assert cfg.dotnet == Path("/mnt/d/tML/dotnet/dotnet.exe")
+    assert cfg.tml_dll == Path("/mnt/d/tML/tModLoader.dll")
+    # The artifacts are named for the mod the source folder names.
+    assert cfg.artifacts == config.artifacts_for("Yours")
+    assert cfg.artifacts != config.artifacts_for("Mine")
