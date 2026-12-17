@@ -496,14 +496,6 @@ def test_stop_with_a_zero_settle_checks_once_and_reports_the_survivor(
     assert clock.sleeps == []
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=_Spun,
-    reason=(
-        "session.stop: settle=NaN with a pid that survives taskkill loops "
-        "forever - `remaining <= 0` is False for NaN"
-    ),
-)
 def test_stop_with_a_nan_settle_ends_when_a_pid_survives(tmp_path, monkeypatch):
     clock = _Clock(budget=100)
     _install_clock(monkeypatch, session_mod, clock)
