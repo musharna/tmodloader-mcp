@@ -526,12 +526,11 @@ def test_inventory_survives_a_world_that_vanishes_while_it_lists(cfg):
     assert "Real" in [w["name"] for w in listed]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="logs.archives stats each Old/*.zip unguarded; one that vanishes "
-    "after the glob crashes log_files as a masked FileNotFoundError",
-)
 def test_log_files_survives_an_archive_that_vanishes_while_it_lists(cfg):
+    """Was a bug when this audit ran (logs.archives stat()ed each Old/*.zip
+    unguarded, so one that vanished after the glob crashed log_files as a
+    masked FileNotFoundError); fixed by #133, kept as a regression test at the
+    MCP boundary."""
     old = cfg.tml_dir / "tModLoader-Logs" / "Old"
     old.mkdir(parents=True)
     with zipfile.ZipFile(old / "run-1.zip", "w") as archive:
