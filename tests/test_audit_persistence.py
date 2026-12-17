@@ -83,15 +83,6 @@ def _save_of(version: str) -> dict[str, bytes]:
 # ---- saves: a snapshot damaged on disk --------------------------------------
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "restore of a snapshot whose manifest lists a file missing from its "
-        "directory skips that file, keeps the live one, and reports success: "
-        "an old .wld beside a newer .twld"
-    ),
-)
 def test_a_snapshot_missing_a_listed_file_is_not_restored_as_a_mixed_pair(
     tmp_path,
 ):
@@ -139,14 +130,6 @@ def test_a_snapshot_missing_a_listed_file_is_not_restored_as_a_mixed_pair(
 # ---- saves: which name a snapshot answers to --------------------------------
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "listing labels a snapshot by the label inside its manifest, not its "
-        "directory, so a copied snapshot folder lists twice under one label"
-    ),
-)
 def test_every_listed_label_names_one_snapshot_that_read_finds(tmp_path):
     """The directory name is the address - `read`, `restore` and `forget` all
     join the label to the snapshot root - but `read` reports the label stored
@@ -174,14 +157,6 @@ def test_every_listed_label_names_one_snapshot_that_read_finds(tmp_path):
         assert found is not None and found.label == label
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=TypeError,
-    reason=(
-        "a manifest whose label is not a string is read as a snapshot, and "
-        "restore of an unknown label then crashes joining the label list"
-    ),
-)
 def test_a_manifest_with_a_non_string_label_does_not_crash_restore(tmp_path):
     """`read` promises that a manifest that cannot be trusted is reported
     absent, and catches TypeError for that - but only around the fields it
@@ -333,31 +308,22 @@ def test_a_record_write_killed_before_its_rename_changes_nothing(tmp_path):
 
 
 @pytest.mark.parametrize(
-    ("text", "error"),
+    "text",
     [
-        pytest.param("nan", ValueError, id="nan"),
-        pytest.param("inf", OverflowError, id="inf"),
-        pytest.param("-inf", OverflowError, id="minus-inf"),
-        pytest.param("1e999", OverflowError, id="overflowing-literal"),
+        pytest.param("nan", id="nan"),
+        pytest.param("inf", id="inf"),
+        pytest.param("-inf", id="minus-inf"),
+        pytest.param("1e999", id="overflowing-literal"),
     ],
 )
-def test_a_stamp_holding_a_non_finite_number_waits_zero(text, error, request):
+def test_a_stamp_holding_a_non_finite_number_waits_zero(text, tmp_path):
     """`_stamp_wait` promises ZERO "for everything doubtful", and its sibling
     `_lock_deadline` refuses NaN and infinity for exactly this reason - text
-    somebody wrote by hand reaches `float()`. Here `float()` succeeds and
-    `math.floor` then raises outside the `try`.
+    somebody wrote by hand reaches `float()`. `float()` accepts these, so they
+    get past the parse guard and must still cost nothing rather than raise from
+    `math.floor`.
     """
-    request.applymarker(
-        pytest.mark.xfail(
-            strict=True,
-            raises=error,
-            reason=(
-                "_stamp_wait parses a non-finite stamp and math.floor raises "
-                "instead of returning 0.0"
-            ),
-        )
-    )
-    stamp = request.getfixturevalue("tmp_path") / "biomancy-capture.stamp"
+    stamp = tmp_path / "biomancy-capture.stamp"
 
     # POSITIVE CONTROL: a finite stamp still yields the boundary wait.
     session_mod._write_stamp(stamp, 1000.25)
@@ -380,14 +346,6 @@ class _FakeCfg:
         return self.root / (f"server-{name}" if server else name)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=ValueError,
-    reason=(
-        "a capture stamp reading 'nan' makes every capture claim raise, and "
-        "nothing on that path rewrites the stamp, so captures stay wedged"
-    ),
-)
 def test_a_corrupt_stamp_does_not_wedge_every_later_capture(tmp_path):
     """Why the stamp bug is more than a crash: `_claim_capture` calls
     `_stamp_wait` under the lock, its `except BaseException` unlinks the lock
