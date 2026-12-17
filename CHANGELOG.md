@@ -120,6 +120,30 @@ keeping, not because they broke a released API.
 - **A character file cut off before the name is reported as truncated.** A
   `.plr` of 16 to 31 bytes was listed with "not a player file", which points
   at the wrong fix; the error now says the header is truncated.
+- **A `NaN` timeout, `poll` or `settle` is refused before anything happens.**
+  Every wait ends on a comparison that NaN never satisfies, so `trigger`,
+  `diag`, `shot` or `wait_until` against a busy trigger waited forever, `stop`
+  polled a process that would not die forever, a free trigger was left
+  holding a request nobody collected, and `launch`/`join` started game
+  processes only to kill them. MCP clients can send `NaN`; it is now refused
+  with a message naming the argument. Infinity is still accepted.
+- **A capture stamp holding `nan` or `inf` no longer fails every capture.**
+  The shared stamp file was parsed and then floored, and flooring a
+  non-finite number raised, so one such value blocked captures from every
+  session until the file was deleted. It is now ignored like any other
+  unreadable stamp.
+- **A reply file that disappears or is locked while a call waits on it is
+  waited for, not a crash.** Reading it raised a raw `OSError`, which the MCP
+  layer reports as an internal error and `wait_until` did not catch. The call
+  now keeps waiting and, if the file never becomes readable, times out with
+  the usual refusal, saying a read failed.
+- **`shot` refuses a drop-box file that cannot be a PNG at once, however
+  short.** A file of fewer than eight bytes that did not start like a PNG was
+  waited on for the whole timeout and then described as "an incomplete PNG".
+- **`launch` and `join` refuse a character name that UTF-8 cannot encode** (a
+  lone surrogate). Every request failed on the trigger write with a codec
+  error, or the client started under a name no character holds and the
+  readiness wait timed out.
 - **A full disk no longer leaves a probe file in the save directory.** The
   configuration check writes a small file into `TMODLOADER_SAVE_DIR` to test
   hard-link support. When that write failed after the file had been created
