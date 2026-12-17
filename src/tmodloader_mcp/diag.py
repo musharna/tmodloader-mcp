@@ -51,7 +51,7 @@ class Diag:
 #: the side that wrote the file was invisible to everything downstream. A key
 #: pattern is a claim about naming conventions, and this one had learned only
 #: one file's.
-_LINE = re.compile(r"^(?P<key>[A-Za-z0-9][A-Za-z0-9-]*): ?(?P<value>.*)$")
+_LINE = re.compile(r"^(?P<key>[A-Za-z0-9][A-Za-z0-9-]*): ?(?P<value>.*)\Z")
 
 #: Lines the mod emits as "this side has none", which must not be mistaken for
 #: a real value. `NONE` is an empty readout; the N/A forms are a side that is
@@ -77,7 +77,7 @@ _ABSENT = {"NONE", "N/A (never sent to clients)", "N/A (no local player)"}
 #:
 #: At most 20 digits: no C# integer type prints more (ulong.MaxValue), so a
 #: longer run is not a count the mod wrote - and `int()` refuses past 4300.
-_COUNTER = re.compile(r"^-?(?:0|[1-9][0-9]{0,19})$")
+_COUNTER = re.compile(r"^-?(?:0|[1-9][0-9]{0,19})\Z")
 
 #: A boolean, recognised by shape for the same reason a counter is.
 #:
