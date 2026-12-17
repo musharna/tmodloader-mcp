@@ -199,3 +199,24 @@ def test_an_unreadable_newest_archive_is_a_refusal_naming_it(tml_dir, corrupt):
     bad.write_bytes(_deflated("x" * 4000 + "\nthe newest run\n"))
     os.utime(bad, (3_000, 3_000))
     assert "the newest run" in logs_mod.read(tml_dir, "client.log", previous=True)
+
+
+def test_the_newest_archive_vanishing_before_it_is_opened_is_missing_not_a_crash(
+    tml_dir, monkeypatch
+):
+    """`archives()` skips an entry gone before its stat, but the newest one
+    can still go between being chosen and being opened. ZipFile then raised
+    FileNotFoundError, which the server does not surface: the same hidden
+    crash the listing fix closed, a few lines later."""
+    old = tml_dir / "tModLoader-Logs" / "Old"
+    listed = logs_mod.archives(tml_dir)
+    gone = old / "2026-07-29-9.zip"
+    monkeypatch.setattr(logs_mod, "archives", lambda _tml: [*listed, gone])
+
+    with pytest.raises(logs_mod.LogMissing, match="2026-07-29-9.zip"):
+        logs_mod.read(tml_dir, "client.log", previous=True)
+
+    # POSITIVE CONTROL: the same listing without the vanished entry reads the
+    # newest archive that is there.
+    monkeypatch.setattr(logs_mod, "archives", lambda _tml: listed)
+    assert "the run that failed" in logs_mod.read(tml_dir, "client.log", previous=True)

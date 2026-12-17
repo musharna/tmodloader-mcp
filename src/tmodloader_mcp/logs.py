@@ -182,6 +182,15 @@ def _from_archive(tml_dir: Path, name: str) -> str:
                 )
 
             raw = archive.read(name)
+    except FileNotFoundError:
+        # Chosen by `archives()`, gone by the open: the same listing race
+        # `archives()` skips, one step later. Reported as the absence it is,
+        # like a live log deleted between its check and its read - and not
+        # answered from the archive before it, which is a different run.
+        raise LogMissing(
+            f"the newest archive {newest.name} was removed while it was being "
+            "read. Ask again: the listing will show what is there now."
+        ) from None
     except (zipfile.BadZipFile, zlib.error, EOFError) as unreadable:
         # tModLoader writes this archive as the new run starts, so `previous`
         # can meet it half-written. NOT a fallback to the archive before it:
@@ -491,14 +500,10 @@ def watch_for(
             "longer name"
         )
 
-    # Refused before the first read, not discovered after it. A NaN timeout
-    # makes `left <= 0` false forever, so the watch never ended; a NaN or
-    # negative poll failed inside `time.sleep` with a message about this
-    # module's internals, and only when the line was not already there.
+    # Refused before the first read: a NaN timeout makes `left <= 0` false
+    # forever, so the watch never ended.
     if math.isnan(timeout):
         raise ValueError("timeout=nan is not a number of seconds to wait")
-    if math.isnan(poll) or poll < 0:
-        raise ValueError(f"poll={poll} is not a number of seconds between reads")
 
     began = time.monotonic()
     deadline = began + timeout
@@ -536,6 +541,12 @@ def watch_for(
         left = deadline - time.monotonic()
         if left <= 0:
             break
+        # Refused where the interval is first NEEDED, by name. It used to
+        # fail inside `time.sleep` with "sleep length must be non-negative",
+        # naming nothing; a watch whose first look matched never needed an
+        # interval, and still answers.
+        if math.isnan(poll) or poll < 0:
+            raise ValueError(f"poll={poll} is not a number of seconds between reads")
         time.sleep(min(poll, left))
 
     return Watched(
