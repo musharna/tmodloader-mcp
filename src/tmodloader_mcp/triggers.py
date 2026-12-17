@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+import stat
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -49,6 +50,36 @@ PLAYER_TOKEN_GRAMMAR = r"[a-z0-9][a-z0-9-]*-[0-9a-f]{4}"
 _REQUEST_ID = re.compile(r"#(r-[0-9a-f]{4,32})$")
 
 _NON_ALNUM = re.compile(r"[^a-z0-9]+")
+
+#: Every character .NET's `char.IsWhiteSpace` accepts, which is what its
+#: `Trim()` and `string.IsNullOrWhiteSpace` use. NOT Python's `str.isspace`:
+#: that also counts U+001C-U+001F (the information separators), so stripping
+#: with Python's rule removes characters the mod keeps. The same list is
+#: asserted against the real runtime in
+#: `DevCommandsTests.TheWhitespaceTheHarnessModelsIsExactlyCharIsWhiteSpace`.
+_DOTNET_WHITESPACE = (
+    "\t\n\v\f\r \x85\xa0\u1680"
+    "\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a"
+    "\u2028\u2029\u202f\u205f\u3000"
+)
+
+
+def _dotnet_trim(text: str) -> str:
+    """`text.Trim()` as .NET does it."""
+    return text.strip(_DOTNET_WHITESPACE)
+
+
+def _dotnet_lower(text: str) -> str:
+    """`text.ToLowerInvariant()` as .NET does it on ICU (Linux, and Windows 10+).
+
+    One character to one character, which Python's `str.lower` is not in two
+    places: it maps U+0130 to `i` plus a combining dot, and it lowers a
+    word-final capital sigma to the final form. .NET's invariant casing leaves
+    U+0130 unchanged (deliberately, to match NLS) and has no final-sigma rule.
+    Lowering each character alone removes the sigma context; U+0130 is the one
+    character whose lowercase in Python is more than one character.
+    """
+    return "".join(c if c == "\u0130" else c.lower() for c in text)
 
 
 def _dotnet_utf8(name: str) -> bytes:
@@ -90,10 +121,13 @@ def player_token(name: str | None) -> str | None:
 
     MD5 is a filename disambiguator, not a security boundary: nothing here
     depends on it being hard to collide deliberately.
+
+    "Whitespace" and "lowercase" are .NET's (`_dotnet_trim`, `_dotnet_lower`),
+    because the mod's spelling is the one the files are written under.
     """
-    if not name or not name.strip():
+    if not name or not _dotnet_trim(name):
         return None
-    slug = _NON_ALNUM.sub("-", name.lower()).strip("-")
+    slug = _NON_ALNUM.sub("-", _dotnet_lower(name)).strip("-")
     digest = hashlib.md5(_dotnet_utf8(name), usedforsecurity=False).hexdigest()[:4]
     # A name of pure punctuation slugs to "". `player` rather than nothing,
     # because the bare digest does not match PLAYER_TOKEN_GRAMMAR - and a token
@@ -382,8 +416,13 @@ def parse(payload: str) -> Request | None:
     Being a model is the limit worth stating plainly: this catches a payload
     this module would read back differently from how it built it. It cannot
     catch the mod changing its GRAMMAR — only its vocabulary is published.
+
+    "Trimmed" and "lowercased" mean .NET's `Trim` and `ToLowerInvariant`
+    (`_dotnet_trim`, `_dotnet_lower`), not Python's: Python's strip more and
+    lower some characters differently, and a model that hears a field shorter
+    than the game does refuses payloads the game would read as meant.
     """
-    text = payload.strip()
+    text = _dotnet_trim(payload)
 
     # The id comes off FIRST, from the very end, because `compose` appends it
     # last - after the target. A tail the grammar rejects is payload and stays
@@ -393,7 +432,7 @@ def parse(payload: str) -> Request | None:
     tagged = _REQUEST_ID.search(text)
     if tagged:
         request_id = tagged.group(1)
-        text = text[: tagged.start()].rstrip()
+        text = text[: tagged.start()].rstrip(_DOTNET_WHITESPACE)
 
     if not text:
         # A bare tagged trigger is still the historical bare trigger - a
@@ -403,20 +442,20 @@ def parse(payload: str) -> Request | None:
     target = None
     at = text.find("@")
     if at >= 0:
-        target = text[at + 1 :].strip()
-        text = text[:at].strip()
+        target = _dotnet_trim(text[at + 1 :])
+        text = _dotnet_trim(text[:at])
         if not target or not text:
             return None
 
     argument = None
     colon = text.find(":")
     if colon >= 0:
-        argument = text[colon + 1 :].strip()
-        text = text[:colon].strip()
+        argument = _dotnet_trim(text[colon + 1 :])
+        text = _dotnet_trim(text[:colon])
         if not argument or not text:
             return None
 
-    return Request(text.lower(), target, argument, request_id)
+    return Request(_dotnet_lower(text), target, argument, request_id)
 
 
 def compose(
@@ -544,15 +583,21 @@ def heartbeat_is_live(
 
     Existence is not enough. The file survives the process, so a stale one reads
     exactly like a live one to any check that only asks whether it is there.
+
+    ONE `stat`, inside the `try`. `Path.is_file` swallows only "not there"
+    errors and re-raises the rest - a name too long for the filesystem among
+    them - and a separate existence check is a second look at a file that can
+    vanish in between.
     """
-    if not path.is_file():
+    try:
+        st = path.stat()
+    except OSError:
+        return False
+    if not stat.S_ISREG(st.st_mode):
         return False
 
     stamp = now if now is not None else time.time()
-    try:
-        return (stamp - path.stat().st_mtime) <= max_age
-    except OSError:
-        return False
+    return (stamp - st.st_mtime) <= max_age
 
 
 def world_is_ready(text: str) -> bool:

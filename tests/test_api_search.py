@@ -363,3 +363,192 @@ def test_a_successful_index_lands_whole_at_the_cached_path(tmp_path, monkeypatch
 
     assert cached.read_text() == "Terraria.Main\ttype\tclass\n"
     assert not list(cached.parent.glob("*.partial"))
+
+
+# ---- regressions from the api.py correctness review -------------------------
+
+
+def test_a_nested_type_is_an_exact_hit_on_its_own_name():
+    """.NET writes a nested type as `Outer+Inner` (`Terraria.NPC+HitInfo`), so
+    a short name cut only at `.` was `NPC+HitInfo` and the type somebody typed
+    the name of ranked as a mere substring match - below a shorter path that
+    only CONTAINS the name."""
+    members = api.parse(
+        "Terraria.HitInfos\ttype\tclass\nTerraria.NPC+HitInfo\ttype\tstruct\n"
+        "Terraria.NPC+HitInfo.Damage\tfield\tSystem.Int32"
+    )
+    by_path = {m.path: m for m in members}
+
+    assert by_path["Terraria.NPC+HitInfo"].name == "HitInfo"
+    assert [m.path for m in api.search(members, "HitInfo")][:2] == [
+        "Terraria.NPC+HitInfo",
+        "Terraria.HitInfos",
+    ]
+    # POSITIVE CONTROL: a member OF the nested type keeps its own short name.
+    assert by_path["Terraria.NPC+HitInfo.Damage"].name == "Damage"
+
+
+def test_a_negative_limit_is_refused_rather_than_returning_the_index(members):
+    """`scored[:-1]` is every match but one, so `limit=-1` answered "rain"
+    with the whole family and an empty query's refusal could be had back by
+    asking for a broad term with a negative limit."""
+    with pytest.raises(ValueError, match="limit"):
+        api.search(members, "rain", limit=-1)
+
+    # POSITIVE CONTROL: zero and positive limits still mean "this many".
+    assert api.search(members, "rain", limit=0) == []
+    assert len(api.search(members, "rain", limit=1)) == 1
+
+
+def test_only_a_newline_ends_an_index_line():
+    """The indexer ends every member with `\\n`. `str.splitlines` also splits
+    on U+2028, U+0085, form feed and others, which cut the line the index
+    wrote in two and invented a member, `Terraria.B.c`, it never listed."""
+    path = "Terraria.A\u2028Terraria.B.c"
+    members = api.parse(f"{path}\tfield\tX\nTerraria.D\ttype\tclass")
+
+    assert [m.path for m in members] == [path, "Terraria.D"]
+
+    # POSITIVE CONTROL: a CRLF index (read without newline translation) still
+    # parses, and its type column carries no stray carriage return.
+    crlf = api.parse("Terraria.D\ttype\tclass\r\nTerraria.E.f\tfield\tX\r\n")
+    assert [(m.path, m.type) for m in crlf] == [
+        ("Terraria.D", "class"),
+        ("Terraria.E.f", "X"),
+    ]
+
+
+@pytest.mark.parametrize("value", ["", "relative/cache"])
+def test_an_empty_or_relative_xdg_cache_home_falls_back_to_the_home_cache(
+    tmp_path, monkeypatch, value
+):
+    """The XDG spec: an empty XDG_CACHE_HOME means unset, and a relative one is
+    invalid and ignored. Taken literally, both put the index under whatever
+    directory the MCP client happened to launch the server from."""
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("XDG_CACHE_HOME", value)
+
+    path = api.index_path_for(_Cfg(tmp_path / "nothing-here.dll"))
+
+    assert path.is_absolute(), f"the cache landed at relative {path}"
+    assert path.parent == tmp_path / "home" / ".cache" / "tmodloader-mcp"
+
+    # POSITIVE CONTROL: an absolute XDG_CACHE_HOME is still honoured.
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "xdg"))
+    path = api.index_path_for(_Cfg(tmp_path / "nothing-here.dll"))
+    assert path.parent == tmp_path / "xdg" / "tmodloader-mcp"
+
+
+def test_a_missing_assembly_is_refused_even_with_an_absent_keyed_cache(
+    tmp_path, monkeypatch
+):
+    """The key and the presence check came from two separate looks at the DLL.
+    One that was missing for the first and present for the second built an
+    index under `api-absent.txt`, and from then on a MISSING tModLoader.dll was
+    answered out of that file instead of refused."""
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    monkeypatch.setattr(api, "_dotnet", lambda: "/fake/dotnet")
+
+    def writes_index(command, *, timeout, what):
+        if what == "indexing the API":
+            Path(command[-1]).write_text("Terraria.Main\ttype\tclass\n")
+
+    monkeypatch.setattr(api, "_run", writes_index)
+
+    dll = tmp_path / "install" / "tModLoader.dll"
+
+    class _Appearing:
+        """The DLL lands (an install or update finishing) after the first
+        look at it."""
+
+        looks = 0
+
+        @property
+        def tml_dll(self) -> Path:
+            self.looks += 1
+            if self.looks == 2:
+                dll.parent.mkdir(parents=True, exist_ok=True)
+                dll.write_bytes(b"not really a dll")
+            return dll
+
+    # Refusing (the one look saw no DLL) is right; building is right too if
+    # the look saw one. Keying an index to NO assembly is the bug.
+    try:
+        api.ensure_index(_Appearing())
+    except api.ApiError:
+        pass
+    absent = api.index_path_for(_Cfg(tmp_path / "never-there.dll"))
+    assert not absent.exists(), "an index was keyed to no assembly"
+
+    # And with the DLL gone again, the refusal still names the setting rather
+    # than serving anything from the cache.
+    dll.unlink(missing_ok=True)
+    with pytest.raises(api.ApiError, match="TMODLOADER_DIR"):
+        api.ensure_index(_Cfg(dll))
+
+    # POSITIVE CONTROL: with the DLL present, the index built for it is served.
+    dll.parent.mkdir(parents=True, exist_ok=True)
+    dll.write_bytes(b"not really a dll")
+    assert api.ensure_index(_Cfg(dll)).read_text() == "Terraria.Main\ttype\tclass\n"
+
+
+def test_an_absent_keyed_cache_is_never_served_for_a_missing_assembly(
+    tmp_path, monkeypatch
+):
+    """However `api-absent.txt` got there, a missing DLL is refused."""
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    dll = tmp_path / "tModLoader.dll"
+    stale = api.index_path_for(_Cfg(dll))
+    stale.parent.mkdir(parents=True)
+    stale.write_text("Terraria.Main\ttype\tclass\n")
+
+    with pytest.raises(api.ApiError, match="TMODLOADER_DIR"):
+        api.ensure_index(_Cfg(dll))
+
+    # POSITIVE CONTROL: a present DLL with a cached index is served from cache.
+    dll.write_bytes(b"x")
+    real = api.index_path_for(_Cfg(dll))
+    real.write_text("Terraria.Main\ttype\tclass\n")
+    assert api.ensure_index(_Cfg(dll)) == real
+
+
+def test_a_file_named_dotnet_in_the_working_directory_is_not_the_sdk(
+    tmp_path, monkeypatch
+):
+    """`Path("dotnet").is_file()` asked about the CURRENT DIRECTORY, so a stray
+    file there was reported as the SDK - and then failed to start, because a
+    bare command name is looked up on PATH, not in the working directory. The
+    refusal that says how to install one never reached the caller."""
+    work = tmp_path / "work"
+    work.mkdir()
+    (work / "dotnet").write_text("")
+    monkeypatch.chdir(work)
+    monkeypatch.setenv("PATH", str(tmp_path / "empty-path"))
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+
+    with pytest.raises(api.ApiError, match="Install the .NET 8 SDK"):
+        api._dotnet()
+
+    # POSITIVE CONTROL: the SDK at ~/.dotnet/dotnet, off PATH, is still found.
+    sdk = tmp_path / "home" / ".dotnet" / "dotnet"
+    sdk.parent.mkdir(parents=True)
+    sdk.write_text("#!/bin/sh\n")
+    sdk.chmod(0o755)
+    assert api._dotnet() == str(sdk)
+
+
+def test_a_step_whose_output_is_not_utf8_still_fails_as_an_api_error():
+    """REAL EXECUTION: a child process, not a stub. `text=True` decodes
+    strictly, so a step that printed one undecodable byte escaped `_run` as
+    UnicodeDecodeError - which the MCP boundary does not surface as a refusal
+    - carrying none of the output the docstring promises."""
+    import sys
+
+    noisy = "import sys; sys.stdout.buffer.write(b'\\xff broken path'); sys.exit(3)"
+    with pytest.raises(api.ApiError, match=r"(?s)failed \(3\).*broken path"):
+        api._run([sys.executable, "-c", noisy], timeout=60, what="a step")
+
+    # POSITIVE CONTROL: the same bytes from a step that succeeds are not an
+    # error at all.
+    fine = "import sys; sys.stdout.buffer.write(b'\\xff ok')"
+    api._run([sys.executable, "-c", fine], timeout=60, what="a step")

@@ -223,6 +223,11 @@ def _sources(cfg: Config, world: str | None = None) -> list[tuple[Path, str]]:
     return found
 
 
+def _is_label(value: object) -> bool:
+    """Whether `value` has the shape of a label `_check_label` would pass."""
+    return isinstance(value, str) and _LABEL.match(value) is not None
+
+
 def _check_label(label: str, *, reserved_ok: bool = False) -> str:
     """`label` if it is usable, spelled as this module spells a reserved name."""
     if not _LABEL.match(label or ""):
@@ -302,12 +307,13 @@ def take(
     # Staged, then swapped. A snapshot half-written when something goes wrong
     # is worse than no snapshot: it restores cleanly and puts back a world
     # missing its tModLoader half.
-    shutil.rmtree(staging, ignore_errors=True)
-    staging.mkdir(parents=True, exist_ok=True)
-
     copied: list[str] = []
     size = 0
     try:
+        # Inside the `try`: an unwritable or misplaced snapshot root is a
+        # failure to take the snapshot like any other, not a bare OSError.
+        shutil.rmtree(staging, ignore_errors=True)
+        staging.mkdir(parents=True, exist_ok=True)
         for source, name in _sources(cfg, world):
             if not source.is_file():
                 continue
@@ -381,23 +387,34 @@ def _name_is_contained(name: str) -> bool:
 
 
 def read(cfg: Config, label: str) -> Snapshot | None:
-    """One snapshot as recorded, or None if there is no such label."""
+    """One snapshot as recorded, or None if there is no such label.
+
+    The label is the DIRECTORY'S, not the one written in the manifest: every
+    caller joins it back onto the snapshot root, so a snapshot copied or
+    renamed by hand must answer to the name it is found under, or the latch
+    compares the save with a directory that is not this snapshot.
+    """
     manifest = snapshot_root(cfg) / label / MANIFEST
     if not manifest.is_file():
         return None
 
     try:
         held = json.loads(manifest.read_text(encoding="utf-8"))
+        if "label" not in held:  # still required: `take` always writes it
+            raise KeyError("label")
         found = Snapshot(
-            label=held["label"],
+            label=label,
             taken=float(held["taken"]),
             files=tuple(str(name) for name in held["files"]),
             size=int(held["size"]),
         )
-    except (OSError, ValueError, KeyError, TypeError):
+    except (OSError, ValueError, KeyError, TypeError, OverflowError, RecursionError):
         # A manifest that cannot be read means a snapshot that cannot be
         # trusted. Reported as absent rather than as an empty one, so a
-        # restore refuses instead of putting back nothing.
+        # restore refuses instead of putting back nothing. OverflowError (a
+        # number JSON holds and int/float do not) and RecursionError (nesting
+        # deeper than the decoder recurses) are the same unreadability: let
+        # through, one such manifest broke `listing` and so every restore.
         return None
 
     # A name that escapes its directory is the same untrustworthiness in a
@@ -451,7 +468,7 @@ def _read_record(cfg: Config) -> dict | None:
         held = json.loads(path.read_text(encoding="utf-8"))
         state = {"state": held["state"], "from": held["from"], "undo": held["undo"]}
         world = held.get("world")
-    except (OSError, ValueError, KeyError, TypeError) as failed:
+    except (OSError, ValueError, KeyError, TypeError, RecursionError) as failed:
         raise SaveError(
             f"the restore record {path} cannot be read ({failed}). It says "
             "whether the save on disk is half-restored, so nothing is restored "
@@ -459,6 +476,17 @@ def _read_record(cfg: Config) -> dict | None:
         ) from failed
     if state["state"] not in ("mixed", "restored"):
         raise SaveError(f"the restore record {path} holds an unknown state: {held!r}")
+    # The labels are read back as snapshot directories (`read`, `_live_matches`),
+    # so a record naming something `_record_restore` never writes - a number, a
+    # null `from`, a `../` - is as unreadable as broken JSON: it crashed the
+    # next restore with a TypeError, or read a manifest outside the root.
+    if not _is_label(state["from"]) or not (
+        state["undo"] is None or _is_label(state["undo"])
+    ):
+        raise SaveError(
+            f"the restore record {path} names a snapshot no restore writes: "
+            f"{held!r}. Nothing is restored until it is fixed or deleted by hand."
+        )
     state["world"] = world if isinstance(world, str) and world else None
     return state
 
@@ -641,17 +669,44 @@ def restore(
     # world A while TMODLOADER_WORLD_WIN named B put A back and then REMOVED
     # B's files, which are in the restore's scope and not in the snapshot.
     held_world = snapshot_world(held)
-    if world is None:
-        world = held_world
-    elif held_world is not None and (
-        world_stem(world).casefold() != held_world.casefold()
+    if (
+        world is not None
+        and held_world is not None
+        and world_stem(world).casefold() != held_world.casefold()
     ):
         raise SaveError(
             f"the snapshot {label!r} holds the world {held_world!r}, not "
             f"{world_stem(world)!r}. Restoring it would put back one world "
             "and leave the other as it is."
         )
+    # IN THE SNAPSHOT'S SPELLING, even when `world` names it in another case.
+    # The files are copied under the snapshot's names, so the undo, the
+    # comparisons and the removal must use those names too: in the caller's
+    # spelling the undo missed the live world on a case-sensitive disk (it
+    # was overwritten with no copy) and, on NTFS, the removal deleted the
+    # world just put back as a file "the snapshot does not hold".
+    if held_world is not None:
+        world = held_world
     stem = _world_stem(cfg, world)
+
+    # WHOLE OR NOT AT ALL, decided before anything is written. A listed file
+    # missing from the snapshot was skipped, so a snapshot that had lost its
+    # `.twld` put an old `.wld` back beside a newer `.twld` and reported
+    # success - the mismatched pair the staging in `take` exists to prevent.
+    from_dir = snapshot_root(cfg) / label
+    if not held.files:
+        raise SaveError(
+            f"the snapshot {label!r} lists no files, so there is nothing to put "
+            "back. The save on disk was not touched."
+        )
+    missing = [name for name in held.files if not (from_dir / name).is_file()]
+    if missing:
+        raise SaveError(
+            f"the snapshot {label!r} lists {len(held.files)} file(s) and is "
+            f"missing {', '.join(missing)}. Putting back the rest would leave "
+            "the save half this snapshot and half what is there now, so "
+            "nothing was restored and none of the save on disk was touched."
+        )
 
     # UNDO FIRST. This is about to overwrite a real save, and the caller may
     # have meant a different label. Taking the current state under a reserved
@@ -696,17 +751,15 @@ def restore(
     keep = BEFORE_RESTORE if label == BEFORE_RESTORE else undo
     _record_restore(cfg, "mixed", label, keep, stem)
 
-    from_dir = snapshot_root(cfg) / label
     put: list[str] = []
     size = 0
     try:
         for name in held.files:
-            source = from_dir / name
-            if not source.is_file():
-                continue
+            # A file that vanished since the check above fails the copy, and
+            # lands in the except below as the partway failure it is.
             target = cfg.save_dir / name
             target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(source, target)
+            shutil.copy2(from_dir / name, target)
             put.append(name)
             size += target.stat().st_size
     except OSError as failed:
@@ -720,12 +773,6 @@ def restore(
             + f" The save is recorded as mixed in {RESTORE_STATE}; retrying "
             "keeps that copy rather than saving the half-restored one over it."
         ) from failed
-
-    if not put:
-        raise SaveError(
-            f"the snapshot {label!r} lists {len(held.files)} file(s) but none "
-            "of them are on disk. The snapshot directory has been emptied."
-        )
 
     # FILES THE SNAPSHOT DOES NOT HOLD ARE REMOVED - within its scope, which
     # is exactly the set `take` would copy today. Copy-only restore left
@@ -764,11 +811,26 @@ def restore(
 
 
 def forget(cfg: Config, label: str) -> Snapshot | None:
-    """Delete one snapshot. Returns what was deleted, or None if absent."""
+    """Delete one snapshot. Returns what was deleted, or None if absent.
+
+    Raises SaveError if it could not all be deleted. The manifest goes FIRST,
+    so a deletion that fails partway leaves no snapshot that `read` accepts:
+    errors were ignored here, the call reported success, and a /mnt/c lock
+    left a snapshot behind with some of its files gone.
+    """
     label = _check_label(label, reserved_ok=True)
     held = read(cfg, label)
     if held is None:
         return None
 
-    shutil.rmtree(snapshot_root(cfg) / label, ignore_errors=True)
+    where = snapshot_root(cfg) / label
+    try:
+        (where / MANIFEST).unlink()
+        shutil.rmtree(where)
+    except OSError as failed:
+        raise SaveError(
+            f"could not forget the snapshot {label!r} ({failed}). Its manifest "
+            f"is {'still there' if (where / MANIFEST).is_file() else 'gone'}; "
+            f"what is left in {where} can be deleted by hand."
+        ) from failed
     return held

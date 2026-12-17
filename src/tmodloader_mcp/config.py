@@ -24,7 +24,9 @@ what made them disagree quietly: see `load`.
 from __future__ import annotations
 
 import contextlib
+import ntpath
 import os
+import posixpath
 import re
 from dataclasses import dataclass
 from functools import lru_cache
@@ -49,8 +51,10 @@ REQUIRED = ("TMODLOADER_SAVE_DIR", "TMODLOADER_MOD_SOURCE")
 REQUIRED_TO_LAUNCH = (*REQUIRED, "TMODLOADER_WORLD_WIN")
 
 #: A WSL mount of a Windows drive: `/mnt/c/...`. The lookahead keeps `/mnt/wsl`
-#: out, where `wsl` is a directory rather than a drive letter.
-_DRIVE_MOUNT = re.compile(r"^/mnt/(?P<drive>[A-Za-z])(?=/|$)")
+#: out, where `wsl` is a directory rather than a drive letter. `\Z`, not `$`:
+#: `$` also matches just before a trailing newline, which made `/mnt/c` plus a
+#: newline - a directory named "c\n" - into drive C.
+_DRIVE_MOUNT = re.compile(r"^/mnt/(?P<drive>[A-Za-z])(?=/|\Z)")
 
 #: A variable reference that nothing ever substituted: `${FOO}` or `$FOO`.
 #: `.mcp.json` passes the two required paths through as `${NAME}` so that
@@ -85,8 +89,15 @@ def windows_path_for(path: Path) -> str | None:
     Not a call to `wslpath` for two reasons: it is a pure string operation on
     the paths that matter, and CI does not run under WSL, so a subprocess would
     make the one part with a test into the part that cannot be tested.
+
+    `..` IS RESOLVED BEFORE TRANSLATING, because WSL and Windows resolve it
+    against different roots. WSL reads `/mnt/c/../d/x` as `/mnt/d/x`; the same
+    steps translated first are `C:\\..\\d\\x`, which Windows reads as
+    `C:\\d\\x` - another drive. Resolving lexically is what Windows itself
+    does with the translated path, so a `..` that stays on the drive names the
+    same directory either way; one that leaves `/mnt/<drive>` is now seen to.
     """
-    text = str(path)
+    text = posixpath.normpath(str(path))
     match = _DRIVE_MOUNT.match(text)
     if match is None:
         return None
@@ -170,8 +181,11 @@ class Config:
         Both sides share one save directory, so the server's files are suffixed.
         This mirrors DevArtifacts.ForSide in the mod: if the two disagree about
         the naming, a harness reads the wrong side's answer and cannot tell.
+
+        An EMPTY name is returned untagged, as ForSide returns it: `-server`
+        alone would be a real, plausible-looking file in the save directory.
         """
-        if not server:
+        if not server or not name:
             return self.save_dir / name
         stem, dot, ext = name.rpartition(".")
         return self.save_dir / (f"{stem}-server{dot}{ext}" if dot else f"{name}-server")
@@ -338,12 +352,16 @@ def _claim_support(save_dir: str) -> str | None:
     stem = f".tmodloader-mcp-claimprobe-{os.getpid()}"
     source = Path(save_dir) / stem
     target = Path(save_dir) / f"{stem}.claim"
+    # The write is INSIDE the cleanup's scope, not before it. A full disk does
+    # not refuse the `open`: the empty file is created first and the failure
+    # arrives on the write or the flush at close, so a write that raised has
+    # usually already left `source` behind in the user's save directory.
     try:
-        source.write_text("probe")
-    except OSError as failed:
-        raise _ProbeWriteFailed(failed.errno, failed.strerror) from failed
+        try:
+            source.write_text("probe")
+        except OSError as failed:
+            raise _ProbeWriteFailed(failed.errno, failed.strerror) from failed
 
-    try:
         try:
             os.link(source, target)
         except FileExistsError:
@@ -561,5 +579,34 @@ def _windows_source_problems(cfg: Config) -> list[str]:
 
 
 def _same_windows_path(left: str, right: str) -> bool:
-    """Windows path equality, near enough: case-insensitive, trailing `\\` moot."""
-    return left.rstrip("\\").casefold() == right.rstrip("\\").casefold()
+    """Whether Windows reads two spellings as one directory, near enough.
+
+    Lexically, as Windows itself resolves a path: `/` is a separator, doubled
+    separators, `.` and `..` collapse, and a trailing separator is moot. That
+    is `ntpath.normpath`, and without it `C:/Mods/Yours` - a common way to
+    write the path - was reported as naming a second directory, which stops
+    every tool.
+
+    Case-insensitive THE WAY NTFS IS, not the way `str.casefold` is. NTFS
+    compares names through an upcase table mapping each UTF-16 unit to exactly
+    one unit, so `ß` can never equal `SS`: `Straße` and `STRASSE` are two
+    directories. `casefold` called them one, which hid exactly the mismatch
+    this check exists to report.
+    """
+    return _ntfs_name(ntpath.normpath(left)) == _ntfs_name(ntpath.normpath(right))
+
+
+def _ntfs_name(path: str) -> str:
+    """`path` upper-cased one-for-one, the only mapping NTFS's upcase table has.
+
+    A character whose uppercase is several characters (`ß` -> `SS`, `ﬁ` ->
+    `FI`), or that lies outside the 16-bit range the table covers, is left as
+    it is, because NTFS leaves it as it is.
+    """
+    return "".join(
+        upper
+        if len(upper) == 1 and ord(char) <= 0xFFFF and ord(upper) <= 0xFFFF
+        else char
+        for char in path
+        for upper in (char.upper(),)
+    )

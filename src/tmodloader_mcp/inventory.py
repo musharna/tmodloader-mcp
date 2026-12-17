@@ -113,13 +113,26 @@ def worlds(save_dir: Path) -> list[World]:
     `*.wld` and nothing else. The directory also holds `.twld` companions,
     `.bak`/`.bak2` copies and a `Backups/` folder, and a looser pattern would
     offer `The_Miasma_of_Grief.wld.bak` as something to launch.
+
+    The modification time only orders the list. A world whose file cannot be
+    statted (a symlink to nothing, or one deleted after the directory was
+    read) is still listed, after every world whose age is known, rather than
+    failing the whole listing; ties go by name so the order is repeatable.
     """
     folder = save_dir / "Worlds"
     if not folder.is_dir():
         return []
 
-    found = sorted(folder.glob("*.wld"), key=lambda p: p.stat().st_mtime, reverse=True)
+    found = sorted(folder.glob("*.wld"), key=lambda p: (-_mtime(p), p.name))
     return [World(name=p.stem, path_win=windows_path_for(p)) for p in found]
+
+
+def _mtime(path: Path) -> float:
+    """When `path` last changed, or -inf when that cannot be read."""
+    try:
+        return path.stat().st_mtime
+    except OSError:
+        return float("-inf")
 
 
 def players(save_dir: Path) -> list[Player]:
@@ -160,6 +173,10 @@ def mods(save_dir: Path) -> list[Mod]:
     will not parse is an error, because it means something wrote a mod list
     this cannot read - which needs a human, not a default. That is the same
     line `commands` draws between `responder: false` and a raise.
+
+    A leading UTF-8 byte order mark is skipped, as tModLoader's own .NET
+    reader skips it: Notepad and PowerShell 5 write one, and the game honours
+    the list either way.
     """
     folder = save_dir / "Mods"
     if not folder.is_dir():
@@ -169,7 +186,7 @@ def mods(save_dir: Path) -> list[Mod]:
     manifest = folder / "enabled.json"
     if manifest.is_file():
         try:
-            parsed = json.loads(manifest.read_text(encoding="utf-8"))
+            parsed = json.loads(manifest.read_text(encoding="utf-8-sig"))
         except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
             # OSError covers a file deleted or locked between the check and
             # the read; either way the answer is the same as unparseable JSON:
@@ -226,7 +243,11 @@ def parse_player_header(encrypted: bytes) -> tuple[str, str | None]:
         raise PlayerFileError(f"{len(encrypted)} bytes is too short to be a player")
     plain = aes128_cbc_decrypt(_PLR_KEY, _PLR_KEY, encrypted[:whole])
 
-    if len(plain) < _NAME_AT or plain[4:11] != _MAGIC or plain[11] != _TYPE_PLAYER:
+    # One whole block always holds the magic and type (bytes 4 to 11). A header
+    # that has them and stops before the name is a TRUNCATED player, which the
+    # length loop below reports; folding the length into this check called it
+    # "not a player file".
+    if plain[4:11] != _MAGIC or plain[11] != _TYPE_PLAYER:
         raise PlayerFileError(
             "not a player file: the decrypted header has no relogic/player magic"
         )
@@ -236,7 +257,7 @@ def parse_player_header(encrypted: bytes) -> tuple[str, str | None]:
     length, at = 0, _NAME_AT
     for shift in range(0, 35, 7):
         if at >= len(plain):
-            raise PlayerFileError("truncated inside the name's length")
+            raise PlayerFileError("truncated before the end of the name's length")
         byte = plain[at]
         at += 1
         length |= (byte & 0x7F) << shift

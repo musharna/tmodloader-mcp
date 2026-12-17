@@ -233,6 +233,31 @@ class SlotBusy(RuntimeError):
     """
 
 
+def _refuse_nan(error: type[RuntimeError], **bounds: float) -> None:
+    """Refuse a NaN time bound before anything is written, spawned or killed.
+
+    Every wait in this module ends on `remaining <= 0` or `now < deadline`,
+    and NaN compares false against everything. So a NaN bound is not a short
+    or a long wait but a broken one: a claim on a busy slot slept forever,
+    `stop` polled a survivor forever, a free slot took the request and then
+    failed for having "no time left", and `launch` spawned a game only to kill
+    it. It reaches here from MCP, whose float parsing accepts `NaN` and
+    `"nan"`. Infinity is NOT refused: "wait as long as it takes" is a
+    meaning a caller can have, and NaN has none.
+
+    `error` is the entry point's own type - `TriggerError` for the driving
+    calls, `SessionError` for the lifecycle ones - so a caller catching what
+    the function already raises catches this too.
+    """
+    for name, value in bounds.items():
+        if math.isnan(value):
+            raise error(
+                f"`{name}` is NaN, which is not a number of seconds: no wait "
+                "can ever end against it. Nothing was written, started or "
+                "killed. Pass a number."
+            )
+
+
 def _pid_table(cfg: Config) -> dict[int, str] | None:
     """Every tModLoader pid Windows currently reports, with creation stamps -
     or None when the QUERY broke, which is a different answer from "none".
@@ -637,6 +662,14 @@ def _stamp_wait(stamp: Path, *, now: float) -> float:
     try:
         recorded = float(stamp.read_text(encoding="utf-8", errors="replace").strip())
     except (OSError, ValueError):
+        return 0.0
+
+    # `float()` PARSES `nan` and `inf` (and rounds `1e400` to inf), and
+    # `math.floor` then raises on both - ValueError and OverflowError - out of
+    # the capture path, so one such value in this SHARED file failed every
+    # capture from either session until somebody deleted it. Doubtful, so
+    # zero, the same verdict `_lock_deadline` reaches on the same text.
+    if not math.isfinite(recorded):
         return 0.0
 
     remaining = (math.floor(recorded) + 1) - now
@@ -1452,6 +1485,7 @@ class Session:
         #
         # A session with no port to name a server by falls back to untargeted,
         # which is the old ambiguity rather than a new failure.
+        _refuse_nan(TriggerError, timeout=timeout)
         if target is None:
             target = self.address if server else self.player
 
@@ -1554,6 +1588,7 @@ class Session:
 
         ONE BUDGET ACROSS BOTH WAITS — see `_left_of`.
         """
+        _refuse_nan(TriggerError, timeout=timeout)
         deadline = time.monotonic() + timeout
         dump = self.path(self._names(server, target).diag, server=server)
         dump.unlink(missing_ok=True)
@@ -1600,6 +1635,7 @@ class Session:
 
         ONE BUDGET ACROSS BOTH WAITS — see `_left_of`.
         """
+        _refuse_nan(TriggerError, timeout=timeout)
         deadline = time.monotonic() + timeout
         drop = self.path(self._names(False, target).shot, server=False)
         drop.unlink(missing_ok=True)
@@ -1665,6 +1701,7 @@ class Session:
         down: `timeout` is what the whole call may take, not what each poll may.
         """
         _check_comparison(op, value)
+        _refuse_nan(TriggerError, timeout=timeout, poll=poll)
 
         began = time.monotonic()
         deadline = began + timeout
@@ -1808,7 +1845,12 @@ class Session:
             if data.startswith(_PNG_SIGNATURE):
                 if data.endswith(_PNG_TRAILER):
                     return
-            elif len(data) >= len(_PNG_SIGNATURE):
+            elif not _PNG_SIGNATURE.startswith(data):
+                # A writer appends, so every partial read of a real PNG is a
+                # PREFIX of the signature - empty included. Bytes that are not
+                # one can never become a PNG however short they are; this used
+                # to wait for eight of them first, so `nope` sat out the whole
+                # timeout and was then called "an incomplete PNG".
                 raise TriggerError(
                     f"the {what} at {path} is not a PNG - it begins {data[:8]!r}. "
                     "Something wrote to the capture drop box that was not a "
@@ -1860,12 +1902,27 @@ class Session:
 
         expected = None if tag is None else f"#{tag}"
         stale_seen = False
+        unreadable = False
 
-        previous = path.read_text(encoding="utf-8", errors="replace")
+        def read() -> str | None:
+            # NONE FOR A READ THAT FAILED, which is never stable. The file can
+            # be unlinked between polls - the next `ask` to this player clears
+            # its result file before claiming - or refused by the writer's
+            # share mode on DrvFs (see `_await_png`). Both are "not an answer
+            # yet"; escaping raw, the OSError was a crash at the MCP layer and
+            # slipped past `wait_until`, which catches TriggerError.
+            nonlocal unreadable
+            try:
+                return path.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                unreadable = True
+                return None
+
+        previous = read()
         while time.monotonic() < deadline:
             time.sleep(0.2)
-            current = path.read_text(encoding="utf-8", errors="replace")
-            if current == previous and current != "":
+            current = read()
+            if current is not None and current == previous and current != "":
                 if expected is None:
                     return current
                 head, _, rest = current.partition("\n")
@@ -1883,10 +1940,16 @@ class Session:
             if stale_seen
             else ""
         )
+        vanished = (
+            " At least one read failed - the file could not be read, because "
+            "it was removed or locked while this call waited on it."
+            if unreadable
+            else ""
+        )
         raise TriggerError(
             f"the {what} at {path} was still being written after {timeout:.0f}s "
             "(its contents kept changing, or it stayed empty). Nothing there is "
-            f"safe to read as an answer.{overheard}"
+            f"safe to read as an answer.{overheard}{vanished}"
         )
 
 
@@ -1916,7 +1979,26 @@ def _player_problem(player: str) -> str | None:
     A FUNCTION RATHER THAN A BLOCK INSIDE `launch`, because `join` brings up a
     client the same way and has to apply the same rule. Two copies of this
     would be two rules, and the one that drifted would be the one nobody ran.
+
+    AND A NAME UTF-8 CANNOT ENCODE, which `parse` reads back unchanged: a lone
+    surrogate, which JSON from an MCP client can carry (issue 126). Every
+    request is written as UTF-8, so each one failed on the trigger write with
+    a codec error naming no character; and no character can hold one, since
+    the mod decodes names from UTF-8 and gets U+FFFD instead - so the client
+    started under it loads nothing and `launch` waits out its readiness
+    timeout on it.
     """
+    try:
+        player.encode("utf-8")
+    except UnicodeEncodeError as bad:
+        return (
+            f"the character name {player!r} cannot be written as UTF-8 "
+            f"({bad.reason} at position {bad.start}), and every request this "
+            "session sends carries it in a UTF-8 file. No character can hold "
+            "such a name: the game decodes names from UTF-8, so it would be "
+            "looking for a different one."
+        )
+
     heard = parse(f"diag@{player}")
     if heard is None or heard.target != player:
         return (
@@ -2173,6 +2255,8 @@ def launch(
     if problem:
         raise SessionError(problem)
 
+    _refuse_nan(SessionError, timeout=timeout)
+
     existing = _tml_pids(cfg)
     if existing:
         raise SessionError(
@@ -2353,6 +2437,8 @@ def join(
     problem = _player_problem(player)
     if problem:
         raise SessionError(problem)
+
+    _refuse_nan(SessionError, timeout=timeout)
 
     # Case-insensitively, because the mod compares a target to its own name
     # that way: `n43n` and `N43N` are one client to the game, and would be one
@@ -2626,6 +2712,8 @@ def stop(
     """
     if session is None:
         return []
+
+    _refuse_nan(SessionError, settle=settle)
 
     # Strict: a broken query here must NOT read as "nothing to kill". It did -
     # aimed at nothing, killed nothing, returned [] as success, and the caller
