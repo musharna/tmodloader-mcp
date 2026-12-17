@@ -120,6 +120,76 @@ keeping, not because they broke a released API.
 - **A character file cut off before the name is reported as truncated.** A
   `.plr` of 16 to 31 bytes was listed with "not a player file", which points
   at the wrong fix; the error now says the header is truncated.
+- **A `NaN` timeout, `poll` or `settle` is refused before anything happens.**
+  Every wait ends on a comparison that NaN never satisfies, so `trigger`,
+  `diag`, `shot` or `wait_until` against a busy trigger waited forever, `stop`
+  polled a process that would not die forever, a free trigger was left
+  holding a request nobody collected, and `launch`/`join` started game
+  processes only to kill them. MCP clients can send `NaN`; it is now refused
+  with a message naming the argument. Infinity is still accepted.
+- **A capture stamp holding `nan` or `inf` no longer fails every capture.**
+  The shared stamp file was parsed and then floored, and flooring a
+  non-finite number raised, so one such value blocked captures from every
+  session until the file was deleted. It is now ignored like any other
+  unreadable stamp.
+- **A reply file that disappears or is locked while a call waits on it is
+  waited for, not a crash.** Reading it raised a raw `OSError`, which the MCP
+  layer reports as an internal error and `wait_until` did not catch. The call
+  now keeps waiting and, if the file never becomes readable, times out with
+  the usual refusal, saying a read failed.
+- **`shot` refuses a drop-box file that cannot be a PNG at once, however
+  short.** A file of fewer than eight bytes that did not start like a PNG was
+  waited on for the whole timeout and then described as "an incomplete PNG".
+- **`launch` and `join` refuse a character name that UTF-8 cannot encode** (a
+  lone surrogate). Every request failed on the trigger write with a codec
+  error, or the client started under a name no character holds and the
+  readiness wait timed out.
+- **A full disk no longer leaves a probe file in the save directory.** The
+  configuration check writes a small file into `TMODLOADER_SAVE_DIR` to test
+  hard-link support. When that write failed after the file had been created
+  (a full disk fails on the write, not the open), the file
+  `.tmodloader-mcp-claimprobe-<pid>` was left behind. It is now removed
+  whichever step fails.
+- **`TMODLOADER_MOD_SOURCE_WIN` is compared the way Windows compares
+  paths.** Written with forward slashes (`C:/Mods/Yours`), doubled
+  separators or a `.`/`..` step, it was reported as naming a different
+  directory from `TMODLOADER_MOD_SOURCE`, and that report stops every tool.
+  The reverse also happened: `Straße` and `STRASSE`, two directories on
+  NTFS, were called one, so a real mismatch went unreported.
+- **A mod source path with `..` that leaves its drive is translated to the
+  right drive.** `/mnt/c/../d/Mods/Yours` (which WSL reads as
+  `/mnt/d/Mods/Yours`) was turned into `C:\..\d\Mods\Yours`, which
+  Windows reads as `C:\d\Mods\Yours`, so `build_mod` would build from a
+  different directory. The `..` is now resolved before translating.
+- **`save_restore` with `world` in another casing no longer loses the live
+  world.** The restore accepted `MyWorld.wld` for a snapshot of `myworld`
+  but then took its undo, and chose what to remove, under the caller's
+  spelling: on a case-sensitive disk the played world was overwritten with
+  no copy in the undo; on NTFS the world just put back was deleted as a
+  file the snapshot "does not hold". It now acts on the snapshot's spelling.
+- **A snapshot copied or renamed by hand answers to its directory's name.**
+  It was listed under the label in its manifest, and the restore latch then
+  compared the save with that other directory: the second restore of the
+  copy re-took `auto-before-restore` and the original save was lost.
+- **`save_restore` refuses a snapshot that is missing a file it lists**,
+  before anything is written, instead of putting back the rest and
+  reporting success. A snapshot that had lost its `.twld` put an old `.wld`
+  back beside a newer `.twld`. A snapshot listing no files is refused the
+  same way, before an undo is taken.
+- **One unreadable manifest no longer breaks `save_snapshots` and every
+  `save_restore`.** A number too large for Python's int/float or nesting
+  deeper than the JSON decoder recurses escaped `read`; it now reads as an
+  untrustworthy snapshot, absent like any other.
+- **A malformed restore record is refused as unreadable** (a `from` or
+  `undo` that is not a label, or nesting too deep), instead of crashing the
+  next restore with a `TypeError` or reading a manifest outside the
+  snapshot folder.
+- A snapshot folder that cannot be created (an unwritable root, or a file
+  in its place) is reported as `could not take the snapshot`, not as a bare
+  OS error the server surfaced as a crash.
+- `saves.forget` reports a deletion that fails partway instead of claiming
+  success, and removes the manifest first so a half-deleted snapshot is
+  never readable.
 
 ## [0.8.0] - 2026-11-19
 

@@ -146,13 +146,6 @@ def test_another_clients_request_is_not_taken_by_a_case_fold_the_mod_does_not_do
 # ---- session: the capture stamp is a hand-editable file ------------------
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=(ValueError, OverflowError),
-    reason="_stamp_wait parses the stamp with float() and passes NaN/inf to "
-    "math.floor outside its try, so a stamp reading 'nan' or 'inf' makes "
-    "every capture raise until the file is deleted by hand",
-)
 @pytest.mark.parametrize("written", ["nan", "inf"])
 def test_a_stamp_that_is_not_a_finite_time_costs_nothing(tmp_path, written):
     """The docstring: "ZERO IS THE DEFAULT ANSWER for everything doubtful ...
@@ -620,14 +613,6 @@ def _snapshot_world(cfg: config_mod.Config) -> None:
     saves.take(cfg, "before", pids=_no_pids)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=TypeError,
-    reason="saves._read_record never checks the types of 'from'/'undo', so a "
-    "restore record holding a number there reaches snapshot_root(cfg) / 7 "
-    "and restore dies with TypeError instead of the SaveError the record's "
-    "own docstring promises",
-)
 def test_a_restore_record_with_wrong_types_is_a_save_error(tmp_path):
     """`restore_state`: "An unreadable record RAISES" - as SaveError, with the
     instruction to fix or delete it. A TypeError is not a refusal the MCP
@@ -651,13 +636,6 @@ def test_a_restore_record_with_wrong_types_is_a_save_error(tmp_path):
         saves.restore(cfg, "before", pids=_no_pids)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="saves.read takes a snapshot's label from its manifest, not from "
-    "the directory it read, so a snapshot folder copied by hand lists twice "
-    "under the original's label and the copy cannot be named",
-)
 def test_a_snapshot_is_listed_under_the_directory_it_lives_in(tmp_path):
     """Copying a snapshot directory aside is the obvious way to keep one
     before re-taking its label. The copy's manifest still says the old label,
@@ -716,13 +694,6 @@ def test_a_label_outside_the_ascii_grammar_is_refused(tmp_path, label):
 # ---- config: the derived Windows path -------------------------------------
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="windows_path_for translates '/mnt/c/../d/src' textually to "
-    "'C:\\..\\d\\src', which Windows resolves to C:\\d\\src while the WSL "
-    "path is D:\\src; build_mod would compile a different directory",
-)
 def test_a_dotdot_out_of_the_drive_mount_does_not_change_the_drive():
     """`load` derives TMODLOADER_MOD_SOURCE_WIN from TMODLOADER_MOD_SOURCE so
     the two cannot name different directories; a `..` that climbs out of

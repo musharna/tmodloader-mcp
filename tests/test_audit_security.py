@@ -267,10 +267,6 @@ def test_the_api_cache_ignores_an_unusable_xdg_cache_home(tmp_path, monkeypatch,
         raise Reproduced(f"XDG_CACHE_HOME={value!r} put the cache at {got}")
 
 
-@_xfail(
-    "saves._read_record accepts a restore record whose from/undo are not "
-    "strings, and restore then crashes with TypeError instead of SaveError"
-)
 @pytest.mark.parametrize(
     "record",
     [
@@ -300,10 +296,6 @@ def test_a_malformed_restore_record_is_a_save_error(tmp_path, record):
     assert world.read_bytes() == b"played-on"
 
 
-@_xfail(
-    "saves.read trusts the manifest's label over its directory name, so "
-    "listing() reports a label that is not the snapshot's directory"
-)
 @pytest.mark.parametrize("claimed", ["../../escape", "pre-test"])
 def test_a_snapshot_is_known_by_its_directory_not_its_manifest(tmp_path, claimed):
     cfg = _cfg(tmp_path)

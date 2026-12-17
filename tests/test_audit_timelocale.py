@@ -193,27 +193,15 @@ def test_a_lock_deadline_is_read_only_in_the_spelling_the_harness_writes(tmp_pat
 
 
 @pytest.mark.parametrize(
-    ("text", "error"),
+    "text",
     [
-        pytest.param("nan", ValueError, id="nan"),
-        pytest.param("inf", OverflowError, id="inf"),
-        pytest.param("-inf", OverflowError, id="minus-inf"),
-        pytest.param("1e999", OverflowError, id="overflowing-literal"),
+        pytest.param("nan", id="nan"),
+        pytest.param("inf", id="inf"),
+        pytest.param("-inf", id="minus-inf"),
+        pytest.param("1e999", id="overflowing-literal"),
     ],
 )
-def test_a_stamp_that_parses_to_a_non_finite_number_costs_nothing(
-    tmp_path, text, error, request
-):
-    request.applymarker(
-        pytest.mark.xfail(
-            strict=True,
-            raises=error,
-            reason=(
-                "_stamp_wait guards float() but not math.floor(): a stamp "
-                "reading nan/inf raises instead of returning 0.0"
-            ),
-        )
-    )
+def test_a_stamp_that_parses_to_a_non_finite_number_costs_nothing(tmp_path, text):
     stamp = tmp_path / "yours-capture.stamp"
 
     # Positive control: an ordinary stamp still produces its exact wait.
@@ -227,14 +215,6 @@ def test_a_stamp_that_parses_to_a_non_finite_number_costs_nothing(
     assert session_mod._stamp_wait(stamp, now=1000.5) == 0.0
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=ValueError,
-    reason=(
-        "a capture stamp reading 'nan' makes every _claim_capture raise "
-        "ValueError, and nothing ever rewrites the stamp"
-    ),
-)
 def test_a_nan_stamp_does_not_wedge_the_capture_lock(tmp_path):
     cfg = _cfg(tmp_path)
     sess = session_mod.Session(cfg=cfg, mode="server_client", port=1, player="Zoë")
@@ -444,14 +424,6 @@ def test_world_stem_refuses_a_directory_and_accepts_its_world():
     assert saves.world_stem("C:\\Worlds\\A.wld") == "A"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "config._same_windows_path treats C:/x and C:\\x as two directories, so "
-        "check() blocks every tool for a forward-slash MOD_SOURCE_WIN"
-    ),
-)
 def test_a_forward_slash_windows_spelling_names_the_same_mod_source(tmp_path):
     source = Path("/mnt/c/Users/José/ModSources/Yours")
 

@@ -396,14 +396,6 @@ def test_wait_until_ordering_at_the_boundary_value(tmp_path, monkeypatch):
         s.wait_until("items", ">", "", timeout=1.0, poll=1.0)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=_Spun,
-    reason=(
-        "Session.wait_until: timeout=NaN is never spent - `remaining <= 0` and "
-        "`left <= 0` are False for NaN, so the poll loop does not end"
-    ),
-)
 def test_wait_until_with_a_nan_timeout_ends_or_is_refused(tmp_path, monkeypatch):
     clock = _Clock(budget=50)
     _install_clock(monkeypatch, session_mod, clock)
@@ -417,7 +409,11 @@ def test_wait_until_with_a_nan_timeout_ends_or_is_refused(tmp_path, monkeypatch)
         got = _session(tmp_path).wait_until(
             "items", ">", "0", timeout=math.nan, poll=2.0
         )
-    except ValueError:
+    except (ValueError, TriggerError) as refused:
+        # A refusal may be a ValueError or the entry point's own TriggerError
+        # (session._refuse_nan raises the type the call already raises), but it
+        # must name the bad bound and come before the game is asked anything.
+        assert "timeout" in str(refused), f"refusal does not name the bound: {refused}"
         assert seen == [], "refused only after asking the game"
         return
     assert got.polls <= 1, f"NaN timeout polled the game {got.polls} times"
@@ -496,14 +492,6 @@ def test_stop_with_a_zero_settle_checks_once_and_reports_the_survivor(
     assert clock.sleeps == []
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=_Spun,
-    reason=(
-        "session.stop: settle=NaN with a pid that survives taskkill loops "
-        "forever - `remaining <= 0` is False for NaN"
-    ),
-)
 def test_stop_with_a_nan_settle_ends_when_a_pid_survives(tmp_path, monkeypatch):
     clock = _Clock(budget=100)
     _install_clock(monkeypatch, session_mod, clock)

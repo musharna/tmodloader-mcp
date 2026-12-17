@@ -165,14 +165,6 @@ def test_a_client_can_hand_every_budget_a_nan(tool, arguments, field):
 # ---- the capture stamp ------------------------------------------------------
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "session._stamp_wait parses the stamp inside its try but floors it "
-        "outside: a 'nan'/'inf' stamp raises ValueError/OverflowError instead "
-        "of the documented 0.0, and every later capture fails the same way"
-    ),
-)
 @pytest.mark.parametrize("text", ["nan", "inf", "-inf", "1e400", "NaN"])
 def test_a_non_finite_capture_stamp_waits_zero_like_any_unparsable_one(tmp_path, text):
     """`_stamp_wait`: "ZERO IS THE DEFAULT ANSWER for everything doubtful - no
@@ -296,13 +288,6 @@ def test_a_nan_watch_budget_still_ends(tmp_path, monkeypatch):
         assert got.matched is False
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "session.stop never ends on settle=NaN while a killed pid survives: "
-        "`remaining <= 0` is False for NaN, so it polls the process table forever"
-    ),
-)
 def test_a_nan_settle_still_ends_the_stop(tmp_path, monkeypatch):
     """`stop`: "The poll never outlasts what is left of the settle, so the loop
     cannot overshoot its own bound". With `settle=NaN` there is no bound:
@@ -458,14 +443,6 @@ def _populate(cfg: config_mod.Config) -> None:
     (cfg.save_dir / "Players" / "n43n.plr").write_bytes(b"player")
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "saves.read converts size with int() but catches only ValueError: a "
-        "manifest size of Infinity raises OverflowError out of read() and "
-        "listing(), so save_snapshots fails for every snapshot"
-    ),
-)
 @pytest.mark.parametrize("size", ["Infinity", "-Infinity", "1e400"])
 def test_one_manifest_with_an_infinite_size_does_not_hide_every_snapshot(
     tmp_path, size
