@@ -11,6 +11,14 @@ keeping, not because they broke a released API.
 
 ## [Unreleased]
 
+### Changed
+
+- **Whole-value patterns end in `\Z`, not `$`.** Without MULTILINE, `$` also
+  matches before a trailing newline. The diag line and counter patterns, and
+  the drive-path match in `tests/live_capture_check.py`, now say what they
+  mean; no reachable input changes, because every string they see has already
+  been split on newlines (musharna/repo-template#70).
+
 ### Fixed
 
 - **A character name holding an unpaired surrogate no longer crashes the
