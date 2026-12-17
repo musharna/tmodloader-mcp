@@ -384,11 +384,6 @@ def test_a_negative_search_limit_is_refused_rather_than_dropping_the_last_match(
         )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="logs.watch_for(poll<0) leaks time.sleep's ValueError, not naming poll",
-)
 def test_a_negative_log_watch_poll_is_refused_by_name(tmp_path):
     """`watch_for(poll=-1)` reads once, then `time.sleep(min(-1, left))` raises
     "sleep length must be non-negative" - a message about a call the caller
@@ -457,11 +452,6 @@ class _Spun(BaseException):
     """
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=_Spun,
-    reason="log_watch(timeout='NaN') passes MCP validation and never returns",
-)
 def test_a_nan_log_watch_timeout_is_refused_at_the_tool_boundary(tmp_path, monkeypatch):
     """`deadline - now` is NaN, `NaN <= 0` is False, so `watch_for` never
     breaks out. pydantic's float accepts the string "NaN" (and JSON's

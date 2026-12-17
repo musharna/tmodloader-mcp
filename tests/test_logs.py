@@ -363,3 +363,155 @@ def test_one_line_longer_than_the_limit_still_makes_progress(tmp_path):
 
     assert first.text == "x" * 100, "an uncappable line stalled the read"
     assert first.next_offset == 100
+
+
+# ---- a fingerprint that is not one this module wrote ---------------------
+
+
+@pytest.mark.parametrize(
+    "mangled",
+    [
+        # Covers more than any fingerprint `_fingerprint` can produce. Re-hashing
+        # "that many bytes" asked the file object for an allocation that size:
+        # OverflowError past ssize_t, MemoryError below it, and neither is a
+        # refusal the server surfaces - the tool crashed on a client's string.
+        f"{10**20}:0123456789ab",
+        f"{2**62}:0123456789ab",
+        f"{logs._FINGERPRINT_BYTES + 1}:0123456789ab",
+        # A head length this module could have written, with a digest it could
+        # not: no information, and no information must not invent a rotation.
+        "50:not-a-hash!!",
+        "50:0123456789",
+        "50:0123456789ABCDEF",
+        "50:",
+        ":0123456789ab",
+        "-5:0123456789ab",
+        "0:0123456789ab",
+        "nonsense",
+        "",
+    ],
+)
+def test_a_fingerprint_this_module_never_wrote_is_no_information(tmp_path, mangled):
+    log = _logdir(tmp_path) / "client.log"
+    log.write_text("x" * 99 + "\n" + "tail line\n")
+    first = logs.read_since(tmp_path, "client.log", offset=0)
+
+    got = logs.read_since(tmp_path, "client.log", offset=100, fingerprint=mangled)
+
+    assert not got.restarted, f"{mangled!r} invented a rotation"
+    assert got.text == "tail line\n"
+    assert got.next_offset == first.next_offset
+
+    # POSITIVE CONTROL: a real fingerprint from a DIFFERENT file is still a
+    # rotation, so the check above is not passing by ignoring fingerprints.
+    log.write_text("y" * 99 + "\n" + "tail line\n")
+    assert logs.read_since(
+        tmp_path, "client.log", offset=100, fingerprint=first.fingerprint
+    ).restarted
+
+
+def test_a_fingerprint_longer_than_the_file_now_is_a_rotation(tmp_path):
+    """The file cannot hold the head it used to have, so it is not that file."""
+    log = _logdir(tmp_path) / "client.log"
+    log.write_text("a long first run line\n" * 10)
+    first = logs.read_since(tmp_path, "client.log", offset=0)
+
+    log.write_text("new\n")
+    got = logs.read_since(
+        tmp_path, "client.log", offset=0, fingerprint=first.fingerprint
+    )
+
+    assert got.restarted
+    assert got.text == "new\n"
+
+
+def test_a_limit_that_reads_nothing_is_refused(tmp_path):
+    (_logdir(tmp_path) / "client.log").write_text("one\n")
+
+    for limit in (0, -1):
+        with pytest.raises(ValueError, match="reads nothing"):
+            logs.read_since(tmp_path, "client.log", offset=0, limit=limit)
+
+    assert logs.read_since(tmp_path, "client.log", offset=0, limit=1).truncated
+
+
+# ---- a log that vanishes between the check and the open ------------------
+
+
+def _vanishes_after_the_check(monkeypatch, name):
+    """`is_file` says yes, the open finds nothing: tModLoader deleted the log
+    between the two while rotating it into `Old/`."""
+    real = Path.is_file
+    monkeypatch.setattr(
+        Path, "is_file", lambda self: True if self.name == name else real(self)
+    )
+
+
+def test_a_log_rotated_away_mid_read_is_missing_not_a_crash(tmp_path, monkeypatch):
+    """FileNotFoundError is not a refusal the server surfaces, so the race
+    crashed the tool where the absence is documented to be reported."""
+    logdir = _logdir(tmp_path)
+    (logdir / "server.log").write_text("still here\n")
+    _vanishes_after_the_check(monkeypatch, "client.log")
+
+    with pytest.raises(logs.LogMissing):
+        logs.read(tmp_path, "client.log")
+    with pytest.raises(logs.LogMissing):
+        logs.read_since(tmp_path, "client.log", offset=0)
+
+    # POSITIVE CONTROL: a log that is there is still read, by both.
+    assert logs.read(tmp_path, "server.log") == "still here\n"
+    assert logs.read_since(tmp_path, "server.log", offset=0).text == "still here\n"
+
+
+# ---- what a line is ------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "inside",
+    [" ", " ", "\x0b", "\x0c", "\x1c", "\x1d", "\x1e", "\x85"],
+)
+def test_a_line_is_ended_by_a_newline_not_by_any_unicode_separator(inside):
+    """`str.splitlines` also breaks on these, so one logged record holding
+    one came back as two lines: the filter kept the half with the needle and
+    dropped the rest of the record, and `lines=1` returned only its tail."""
+    text = f"first\nError: {inside}detail of the error\nlast\n"
+
+    assert tail(text, contains="error") == [f"Error: {inside}detail of the error"]
+    assert tail(text, lines=2) == [f"Error: {inside}detail of the error", "last"]
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("a\r\nb\r\n", ["a", "b"]),
+        ("a\rb\r", ["a", "b"]),
+        ("a\n\nb", ["a", "", "b"]),
+        ("\n", [""]),
+        ("", []),
+        ("no newline at all", ["no newline at all"]),
+    ],
+)
+def test_ordinary_line_endings_still_split(text, expected):
+    """POSITIVE CONTROL for the test above: CRLF, CR and LF are line ends,
+    exactly as before, so the narrowing touched only the exotic separators."""
+    assert tail(text, lines=100) == expected
+
+
+@pytest.mark.parametrize(
+    ("line", "needle"),
+    [
+        ("ΟΔΟΣ ΚΛΕΙΣΤΗ", "οδοσ"),  # final sigma: lower() gives ς, not σ
+        ("STRASSE gesperrt", "straße"),  # ß folds to ss
+        ("Mod Loaded", "mod loaded"),  # the ASCII case, as before
+    ],
+)
+def test_the_filter_is_case_insensitive_for_every_script(line, needle):
+    """`lower()` is not caseless matching: it maps final sigma and ß to
+    letters a differently-cased needle does not contain."""
+    assert tail(f"noise\n{line}\n", contains=needle) == [line]
+    assert tail("noise\n", contains=needle) == []
+
+
+def tail(text, **kwargs):
+    return logs.tail(text, **kwargs)

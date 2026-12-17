@@ -296,14 +296,6 @@ def test_nan_and_infinity_arrive_intact_through_the_mcp_wire_parser():
     assert finite.params["arguments"]["timeout"] == 60
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=_Spun,
-    reason=(
-        "logs.watch_for: timeout=NaN never ends - `left <= 0` is False for NaN "
-        "and min(poll, NaN) is poll, so log_watch loops holding the tool lock"
-    ),
-)
 def test_log_watch_with_a_nan_timeout_ends_or_is_refused(tmp_path, monkeypatch):
     _log(tmp_path, "client.log", b"quiet\n")
     clock = _Clock(budget=50)
@@ -324,14 +316,6 @@ def test_log_watch_with_a_nan_timeout_ends_or_is_refused(tmp_path, monkeypatch):
     assert got.polls == 1, f"NaN timeout polled {got.polls} times"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "logs.watch_for: poll<0 is not refused; after one full read it reaches "
-        "time.sleep and fails with 'sleep length must be non-negative'"
-    ),
-)
 def test_log_watch_refuses_a_negative_poll_by_name(tmp_path, monkeypatch):
     _log(tmp_path, "client.log", b"quiet\nhit\n")
     clock = _Clock()

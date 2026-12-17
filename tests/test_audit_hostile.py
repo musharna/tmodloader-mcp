@@ -370,14 +370,6 @@ def test_a_log_name_holding_a_nul_byte_is_missing_not_a_crash(tmp_path):
         logs.read_since(tmp_path, "a\x00.log", offset=0)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=OverflowError,
-    reason="read_since passes the fingerprint's byte count straight to "
-    "handle.read(), so a hand-mangled '99999999999999999999:abc' raises "
-    "OverflowError (and a 2**62 count MemoryError) instead of being treated "
-    "as no information",
-)
 def test_an_oversized_fingerprint_is_no_information_not_a_crash(tmp_path):
     """`_same_log`: "Anything unreadable about the recorded fingerprint - an
     old caller's absent one, a hand-mangled value - is NO INFORMATION". The
@@ -408,14 +400,6 @@ def test_an_oversized_fingerprint_is_no_information_not_a_crash(tmp_path):
     assert (since.text, since.next_offset) == ("first\nsecond\n", 13)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=zipfile.BadZipFile,
-    reason="logs.read(previous=True) opens the newest Old/*.zip with no "
-    "handling, so a truncated or corrupt archive escapes as "
-    "zipfile.BadZipFile, which is not a LogError and is masked at the MCP "
-    "surface as an unexpected tool error",
-)
 def test_a_corrupt_archive_is_a_log_error_not_a_zip_traceback(tmp_path):
     """The server surfaces RuntimeError/ValueError subclasses as readable
     refusals and masks everything else. `BadZipFile` subclasses Exception
@@ -463,14 +447,6 @@ class _FakeTime:
             raise _Spun(f"still polling after {self.spin_limit} sleeps")
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=_Spun,
-    reason="logs.watch_for never terminates for timeout=NaN: every "
-    "'left <= 0' comparison against a NaN deadline is False, and log_watch's "
-    "float argument accepts 'nan', so one call wedges the server's global "
-    "tool lock forever",
-)
 def test_a_nan_watch_budget_is_refused_rather_than_waited_out_forever(
     tmp_path, monkeypatch
 ):

@@ -333,10 +333,6 @@ def test_a_dangling_world_link_does_not_break_the_world_list(tmp_path):
     assert inventory.World("Keep", None) in found
 
 
-@_xfail(
-    "logs.archives stats every Old/*.zip while sorting, so one dangling "
-    "symlink (or an archive pruned mid-listing) breaks logs(previous=True)"
-)
 def test_a_dangling_archive_link_does_not_hide_the_previous_run(tmp_path):
     import zipfile
 

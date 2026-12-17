@@ -26,9 +26,13 @@ precisely the failure `logs` is reached for, and none of them were addressable.
 from __future__ import annotations
 
 import hashlib
+import math
 import os
+import re
+import stat
 import time
 import zipfile
+import zlib
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -59,6 +63,26 @@ def directory(tml_dir: Path) -> Path:
     return tml_dir / LOG_DIR
 
 
+def _is_log_name(name: str) -> bool:
+    """A bare filename ending `.log` - the one rule `available` lists by and
+    `read`/`read_since` accept by, so neither can name what the other refuses."""
+    return name == Path(name).name and name.endswith(".log")
+
+
+def _check_name(name: str) -> None:
+    if not _is_log_name(name):
+        raise LogError(
+            f"{name!r} is not a log filename. Pass a name from `available`, "
+            "such as client.log - never a path."
+        )
+
+
+def _missing(tml_dir: Path, name: str) -> LogMissing:
+    return LogMissing(
+        f"there is no {name!r} in {directory(tml_dir)}. Present: {available(tml_dir)}"
+    )
+
+
 def available(tml_dir: Path) -> list[str]:
     """Every log file present right now, sorted, names only.
 
@@ -70,7 +94,13 @@ def available(tml_dir: Path) -> list[str]:
     if not root.is_dir():
         return []
 
-    return sorted(entry.name for entry in root.iterdir() if entry.suffix == ".log")
+    # Files only: a directory named `x.log` was listed here, and `read` then
+    # answered that no `x.log` existed while naming it as present.
+    return sorted(
+        entry.name
+        for entry in root.iterdir()
+        if _is_log_name(entry.name) and entry.is_file()
+    )
 
 
 def archives(tml_dir: Path) -> list[Path]:
@@ -79,7 +109,21 @@ def archives(tml_dir: Path) -> list[Path]:
     if not old.is_dir():
         return []
 
-    return sorted(old.glob("*.zip"), key=lambda p: p.stat().st_mtime)
+    # Each entry is stat'ed ONCE, and one that is gone by then is skipped.
+    # tModLoader prunes `Old/` while it rotates, and a dangling link looks the
+    # same: a FileNotFoundError from the sort key used to take down the whole
+    # listing, and with it `log_files` and every `previous` read, over one
+    # entry that no longer exists. A directory named `*.zip` is no archive.
+    dated: list[tuple[float, Path]] = []
+    for candidate in old.glob("*.zip"):
+        try:
+            status = candidate.stat()
+        except FileNotFoundError:
+            continue
+        if stat.S_ISREG(status.st_mode):
+            dated.append((status.st_mtime, candidate))
+
+    return [path for _, path in sorted(dated, key=lambda pair: pair[0])]
 
 
 def read(tml_dir: Path, name: str, *, previous: bool = False) -> str:
@@ -90,26 +134,27 @@ def read(tml_dir: Path, name: str, *, previous: bool = False) -> str:
     the filesystem - a `..` inside a zip member name is checked by nothing at
     all, so the guard has to be on the name itself.
     """
-    if name != Path(name).name or not name.endswith(".log"):
-        raise LogError(
-            f"{name!r} is not a log filename. Pass a name from `available`, "
-            "such as client.log - never a path."
-        )
+    _check_name(name)
 
     if previous:
         return _from_archive(tml_dir, name)
 
     target = directory(tml_dir) / name
     if not target.is_file():
-        raise LogMissing(
-            f"there is no {name!r} in {directory(tml_dir)}. Present: "
-            f"{available(tml_dir)}"
-        )
+        raise _missing(tml_dir, name)
 
     # UTF-8 by name, matching `_from_archive`'s explicit decode: the default
     # is the locale's, and a log read differently on two machines is a diff
     # nobody can explain.
-    return target.read_text(encoding="utf-8", errors="replace")
+    #
+    # The check above can be stale by the time of the read: tModLoader
+    # deletes the log while zipping it into `Old/`. That is the same absence
+    # the check reports, so it gets the same type rather than escaping as a
+    # FileNotFoundError the server does not surface.
+    try:
+        return target.read_text(encoding="utf-8", errors="replace")
+    except FileNotFoundError:
+        raise _missing(tml_dir, name) from None
 
 
 def _from_archive(tml_dir: Path, name: str) -> str:
@@ -123,18 +168,56 @@ def _from_archive(tml_dir: Path, name: str) -> str:
         )
 
     newest = found[-1]
-    with zipfile.ZipFile(newest) as archive:
-        held = archive.namelist()
-        if name not in held:
-            # A different answer from "no such log": that run may simply not
-            # have had this side. A server-only run holds no client.log, and
-            # conflating the two sends the reader looking for the wrong thing.
-            raise LogMissing(
-                f"{name!r} is not in the newest archive {newest.name}, which "
-                f"holds {sorted(held)}. That run may not have had this side."
-            )
+    try:
+        with zipfile.ZipFile(newest) as archive:
+            held = archive.namelist()
+            if name not in held:
+                # A different answer from "no such log": that run may simply
+                # not have had this side. A server-only run holds no
+                # client.log, and conflating the two sends the reader looking
+                # for the wrong thing.
+                raise LogMissing(
+                    f"{name!r} is not in the newest archive {newest.name}, which "
+                    f"holds {sorted(held)}. That run may not have had this side."
+                )
 
-        return archive.read(name).decode("utf-8", errors="replace")
+            raw = archive.read(name)
+    except FileNotFoundError:
+        # Chosen by `archives()`, gone by the open: the same listing race
+        # `archives()` skips, one step later. Reported as the absence it is,
+        # like a live log deleted between its check and its read - and not
+        # answered from the archive before it, which is a different run.
+        raise LogMissing(
+            f"the newest archive {newest.name} was removed while it was being "
+            "read. Ask again: the listing will show what is there now."
+        ) from None
+    except (zipfile.BadZipFile, zlib.error, EOFError) as unreadable:
+        # tModLoader writes this archive as the new run starts, so `previous`
+        # can meet it half-written. NOT a fallback to the archive before it:
+        # that is a different run, and answering about the wrong run with a
+        # log of the right name is the defect this module exists to prevent.
+        raise LogError(
+            f"the newest archive {newest.name} cannot be read ({unreadable}). "
+            "If a run is starting, tModLoader may still be writing it - ask "
+            "again in a moment."
+        ) from unreadable
+
+    return raw.decode("utf-8", errors="replace")
+
+
+def _split_lines(text: str) -> list[str]:
+    """Lines as a log has them: ended by LF, CRLF or CR, and nothing else.
+
+    NOT `str.splitlines`, which also breaks on U+2028, U+2029, U+0085, form
+    feed, vertical tab and the \\x1c-\\x1e separators. A logged record holding
+    one came back as two lines, so a filter kept the half with the needle and
+    dropped the rest, and a tail counted a fragment as a line. CR stays a line
+    end because `read`'s text-mode decode already turns a lone CR into one.
+    """
+    parts = re.split(r"\r\n|\r|\n", text)
+    if parts[-1] == "":
+        parts.pop()
+    return parts
 
 
 def tail(text: str, *, contains: str | None = None, lines: int = 80) -> list[str]:
@@ -153,10 +236,13 @@ def tail(text: str, *, contains: str | None = None, lines: int = 80) -> list[str
         # is the kind of churn that hides a real behaviour change.
         raise ValueError(f"lines={lines} is not a number of lines to return")
 
-    kept = text.splitlines()
+    kept = _split_lines(text)
     if contains:
-        needle = contains.lower()
-        kept = [line for line in kept if needle in line.lower()]
+        # casefold, not lower: lower() leaves final sigma and ß as letters a
+        # differently-cased needle does not contain, so "ΟΔΟΣ" never matched
+        # "οδοσ" and "STRASSE" never matched "straße".
+        needle = contains.casefold()
+        kept = [line for line in kept if needle in line.casefold()]
 
     # `kept[-lines:]` is a tail for every value but zero: -0 is 0, so it would
     # return the WHOLE log to a caller who asked for none of it.
@@ -183,6 +269,10 @@ def _fingerprint(handle) -> str:
     return f"{len(head)}:{hashlib.md5(head, usedforsecurity=False).hexdigest()[:12]}"
 
 
+#: Exactly what `_fingerprint` writes, and so the only shape worth comparing.
+_FINGERPRINT = re.compile(r"([0-9]{1,9}):([0-9a-f]{12})")
+
+
 def _same_log(handle, recorded: str) -> bool:
     """Whether this file is the one `recorded` was taken from.
 
@@ -190,14 +280,20 @@ def _same_log(handle, recorded: str) -> bool:
     absent one, a hand-mangled value - is NO INFORMATION, and no information
     must not invent a rotation: the offset-versus-size check still catches
     the shrinking case exactly as it always did.
+
+    "Unreadable" is anything `_fingerprint` could not have written. A digest
+    that is not 12 hex digits cannot equal one, so comparing it reported a
+    rotation that never happened; a head longer than `_FINGERPRINT_BYTES`
+    asked the file for a read that size, which is OverflowError or
+    MemoryError on a string the client chose.
     """
-    head_text, _, digest = recorded.partition(":")
-    try:
-        covered = int(head_text)
-    except ValueError:
+    shape = _FINGERPRINT.fullmatch(recorded)
+    if shape is None:
         return True
 
-    if covered <= 0 or not digest:
+    covered = int(shape.group(1))
+    digest = shape.group(2)
+    if not 0 < covered <= _FINGERPRINT_BYTES:
         return True
 
     handle.seek(0)
@@ -287,20 +383,20 @@ def read_since(
     if limit is not None and limit <= 0:
         raise ValueError(f"limit={limit} reads nothing, which is not a read")
 
-    if name != Path(name).name or not name.endswith(".log"):
-        raise LogError(
-            f"{name!r} is not a log filename. Pass a name from `available`, "
-            "such as client.log - never a path."
-        )
+    _check_name(name)
 
     target = directory(tml_dir) / name
     if not target.is_file():
-        raise LogMissing(
-            f"there is no {name!r} in {directory(tml_dir)}. Present: "
-            f"{available(tml_dir)}"
-        )
+        raise _missing(tml_dir, name)
 
-    with target.open("rb") as handle:
+    # The check can be stale by the open - see `read` - and the race is the
+    # same absence, so it is reported as one.
+    try:
+        handle = target.open("rb")
+    except FileNotFoundError:
+        raise _missing(tml_dir, name) from None
+
+    with handle:
         size = os.fstat(handle.fileno()).st_size
         restarted = offset > size or (
             fingerprint is not None and not _same_log(handle, fingerprint)
@@ -404,6 +500,11 @@ def watch_for(
             "longer name"
         )
 
+    # Refused before the first read: a NaN timeout makes `left <= 0` false
+    # forever, so the watch never ended.
+    if math.isnan(timeout):
+        raise ValueError("timeout=nan is not a number of seconds to wait")
+
     began = time.monotonic()
     deadline = began + timeout
     polls = 0
@@ -424,7 +525,7 @@ def watch_for(
         fingerprint = since.fingerprint
 
         found = tail(
-            since.text, contains=contains, lines=len(since.text.splitlines()) or 1
+            since.text, contains=contains, lines=len(_split_lines(since.text)) or 1
         )
         if found:
             return Watched(
@@ -440,6 +541,12 @@ def watch_for(
         left = deadline - time.monotonic()
         if left <= 0:
             break
+        # Refused where the interval is first NEEDED, by name. It used to
+        # fail inside `time.sleep` with "sleep length must be non-negative",
+        # naming nothing; a watch whose first look matched never needed an
+        # interval, and still answers.
+        if math.isnan(poll) or poll < 0:
+            raise ValueError(f"poll={poll} is not a number of seconds between reads")
         time.sleep(min(poll, left))
 
     return Watched(

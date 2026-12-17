@@ -222,3 +222,56 @@ def test_a_missing_log_is_reported_as_itself_not_waited_out(tmp_path):
 
     with pytest.raises(logs_mod.LogMissing):
         logs_mod.watch_for(tml, "client.log", contains="anything", timeout=5.0)
+
+
+# ---- arguments that cannot describe a wait -------------------------------
+
+
+def test_a_nan_timeout_is_refused_rather_than_waited_forever(tmp_path):
+    """`deadline - now <= 0` is never true of NaN, so the watch never ended -
+    holding the server's one tool lock with it. JSON parsed by Python and
+    pydantic floats both accept NaN, so a client can send it."""
+    import threading
+
+    tml = _tml(tmp_path)
+    _write(tml, "client.log", "quiet\n")
+    outcome: dict = {}
+
+    def watch():
+        try:
+            outcome["got"] = logs_mod.watch_for(
+                tml, "client.log", contains="never", timeout=float("nan"), poll=0.05
+            )
+        except ValueError as refused:
+            outcome["refused"] = refused
+
+    worker = threading.Thread(target=watch, daemon=True)
+    worker.start()
+    worker.join(timeout=5.0)
+
+    assert not worker.is_alive(), "a NaN timeout blocked the watch indefinitely"
+    assert "timeout" in str(outcome.get("refused", "")), outcome
+    # POSITIVE CONTROL: a finite budget, same file, returns its answer.
+    assert not logs_mod.watch_for(
+        tml, "client.log", contains="never", timeout=0
+    ).matched
+
+
+@pytest.mark.parametrize("poll", [float("nan"), -1.0, float("-inf")])
+def test_a_poll_interval_that_cannot_be_slept_is_refused_by_name(tmp_path, poll):
+    """These used to fail inside `time.sleep` after the first read, with
+    "sleep length must be non-negative" - a message about this module's
+    internals that names no argument. The refusal comes where the interval
+    is first needed, so a watch whose first look already matches never
+    needed one and still answers (the contract `test_audit_boundaries` and
+    `test_audit_cli` pin)."""
+    tml = _tml(tmp_path)
+    _write(tml, "client.log", "quiet\n")
+
+    with pytest.raises(ValueError, match=r"\bpoll\b"):
+        logs_mod.watch_for(tml, "client.log", contains="never", timeout=5.0, poll=poll)
+
+    # POSITIVE CONTROLS: the first look matches, so no interval was needed;
+    # and a usable interval waits as before.
+    assert logs_mod.watch_for(tml, "client.log", contains="quiet", poll=poll).matched
+    assert logs_mod.watch_for(tml, "client.log", contains="quiet", poll=0.1).matched
