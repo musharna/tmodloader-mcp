@@ -258,15 +258,20 @@ def test_a_nan_timeout_is_refused_rather_than_waited_forever(tmp_path):
 
 
 @pytest.mark.parametrize("poll", [float("nan"), -1.0, float("-inf")])
-def test_a_poll_interval_that_cannot_be_slept_is_refused_up_front(tmp_path, poll):
-    """These used to fail inside `time.sleep` AFTER the first read, with
+def test_a_poll_interval_that_cannot_be_slept_is_refused_by_name(tmp_path, poll):
+    """These used to fail inside `time.sleep` after the first read, with
     "sleep length must be non-negative" - a message about this module's
-    internals, and only when the line was not already there."""
+    internals that names no argument. The refusal comes where the interval
+    is first needed, so a watch whose first look already matches never
+    needed one and still answers (the contract `test_audit_boundaries` and
+    `test_audit_cli` pin)."""
     tml = _tml(tmp_path)
     _write(tml, "client.log", "quiet\n")
 
-    with pytest.raises(ValueError, match="poll"):
-        logs_mod.watch_for(tml, "client.log", contains="quiet", timeout=0.2, poll=poll)
+    with pytest.raises(ValueError, match=r"\bpoll\b"):
+        logs_mod.watch_for(tml, "client.log", contains="never", timeout=5.0, poll=poll)
 
-    # POSITIVE CONTROL: the same watch with a usable interval matches.
+    # POSITIVE CONTROLS: the first look matches, so no interval was needed;
+    # and a usable interval waits as before.
+    assert logs_mod.watch_for(tml, "client.log", contains="quiet", poll=poll).matched
     assert logs_mod.watch_for(tml, "client.log", contains="quiet", poll=0.1).matched

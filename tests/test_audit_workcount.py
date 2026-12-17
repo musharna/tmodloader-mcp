@@ -398,12 +398,6 @@ def test_a_log_watch_answer_is_bounded_like_a_log_since_answer(tmp_path, monkeyp
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=Runaway,
-    reason="logs.watch_for never ends when timeout is NaN: `left <= 0` is "
-    "False for NaN, and log_watch passes a JSON NaN straight through",
-)
 def test_a_watch_with_a_nan_budget_still_ends(tmp_path, monkeypatch):
     """MCP's transport and the tool's float argument both accept a JSON
     `NaN`. `deadline - monotonic()` is then NaN, `NaN <= 0` is False, and

@@ -194,14 +194,6 @@ def test_a_non_finite_capture_stamp_waits_zero_like_any_unparsable_one(tmp_path,
 # ---- log fingerprints -------------------------------------------------------
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "logs._same_log passes the fingerprint's covered count straight to "
-        "handle.read(); a count past sys.maxsize raises OverflowError out of "
-        "log_since/log_watch instead of being read as no information"
-    ),
-)
 @pytest.mark.parametrize(
     "covered", [str(sys.maxsize + 1), "9" * 30], ids=["maxsize+1", "30-digits"]
 )
@@ -248,13 +240,6 @@ def test_a_fingerprint_claiming_an_impossible_length_is_no_information(
 # ---- budgets that are NaN ---------------------------------------------------
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "logs.watch_for never ends on timeout=NaN: `left <= 0` is False for NaN "
-        "and min(poll, NaN) is poll, so it sleeps forever"
-    ),
-)
 def test_a_nan_watch_budget_still_ends(tmp_path, monkeypatch):
     """`watch_for` promises "ONE BUDGET ACROSS EVERY POLL". With `timeout=NaN`
     the deadline is NaN, `left <= 0` is False on every pass, and

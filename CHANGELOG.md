@@ -46,8 +46,9 @@ keeping, not because they broke a released API.
   a rotation that never happened, and an oversized head length crashed the
   call with `OverflowError` or `MemoryError`.
 - **`log_watch` refuses `timeout=NaN`**, which waited forever while holding
-  the server's tool lock, and refuses a NaN or negative `poll` before reading
-  instead of failing inside `time.sleep` after the first read.
+  the server's tool lock. A NaN or negative `poll` is refused by name when the
+  watch has to wait, instead of failing inside `time.sleep` with a message
+  naming no argument; a watch whose first read matches still answers.
 - **A line is ended by LF, CRLF or CR only.** `logs`, `log_since` and
   `log_watch` split one logged line in two at U+2028, U+2029, U+0085, form
   feed, vertical tab or `\x1c`-`\x1e`, so a `contains` filter returned only the
