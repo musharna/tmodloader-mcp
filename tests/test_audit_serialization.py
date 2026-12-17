@@ -361,13 +361,6 @@ def test_a_stamp_round_trips_to_the_wait_for_the_next_second(tmp_path):
     assert session._stamp_wait(tmp_path / "absent.stamp", now=1.0) == 0.0
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=(ValueError, OverflowError),
-    reason="_stamp_wait parses the stamp with float() but calls math.floor "
-    "outside its try, so a stamp of nan/inf raises (ValueError/OverflowError) "
-    "instead of waiting 0.0, and every later capture fails the same way",
-)
 @pytest.mark.parametrize("text", ["nan", "inf", "-inf", "1e400"])
 def test_a_non_finite_stamp_is_a_zero_wait(tmp_path, text):
     stamp = tmp_path / "yours-capture.stamp"
@@ -445,13 +438,6 @@ def test_the_restore_record_round_trips_a_non_ascii_world(tmp_path):
         saves.restore_state(cfg)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=OverflowError,
-    reason="saves.read() catches OSError/ValueError/KeyError/TypeError but "
-    "int(float('inf')) raises OverflowError, so one manifest with size 1e400 "
-    "crashes listing() and every restore instead of reading as absent",
-)
 def test_a_manifest_with_an_overflowing_size_reads_as_absent(tmp_path):
     cfg = _cfg(tmp_path)
     _populate(cfg, {"n43n.plr": b"player-v1"})
@@ -472,13 +458,6 @@ def test_a_manifest_with_an_overflowing_size_reads_as_absent(tmp_path):
     assert saves.listing(cfg) == (good,)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=TypeError,
-    reason="_read_record validates the restore record's keys but not their "
-    'types, so a record with "from": null makes restore() raise TypeError '
-    "(snapshot_root / None) instead of the SaveError its docstring promises",
-)
 def test_a_restore_record_naming_no_snapshot_is_a_save_error(tmp_path):
     cfg = _cfg(tmp_path)
     _populate(cfg, {"n43n.plr": b"player-v1"})
