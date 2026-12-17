@@ -516,13 +516,6 @@ def test_a_resume_offset_counts_bytes_and_the_fingerprint_round_trips(tmp_path):
     assert rotated.text == "new run " * 10 + "\n"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="logs.tail splits with str.splitlines(), which also breaks on "
-    "\\v \\f \\x1c-\\x1e \\x85 U+2028 U+2029, so one log line holding one is "
-    "returned as two and a `contains` filter drops the half after it",
-)
 def test_a_log_line_is_one_line_whatever_unicode_it_carries(tmp_path):
     path = _log(tmp_path)
     path.write_bytes("[INFO] ok\n[ERROR] boom\u2028at Foo.Bar()\n".encode("utf-8"))

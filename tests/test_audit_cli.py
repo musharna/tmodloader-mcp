@@ -448,11 +448,6 @@ def test_log_watch_without_contains_is_refused_by_name(log_install):
     assert str(refused.value).startswith("watch_for needs `contains`")
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="logs.py:443 log_watch(poll<0) reads once, then fails with "
-    "Python's 'sleep length must be non-negative', never naming `poll`",
-)
 def test_log_watch_refuses_a_negative_poll_by_name(log_install):
     got = server_mod.log_watch("client.log", "booting", timeout=1, poll=-1)
     assert (got["matched"], got["lines"]) == (True, ["[main] booting"])
