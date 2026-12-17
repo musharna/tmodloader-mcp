@@ -543,12 +543,6 @@ def test_stop_queries_the_table_once_per_settle_poll_and_no_more(tmp_path, monke
     assert clock.sleeps == []
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=Runaway,
-    reason="session.stop never ends when settle is NaN and a pid survives: "
-    "`remaining <= 0` is False for NaN, so it re-queries forever",
-)
 def test_stop_with_a_nan_settle_still_ends(tmp_path, monkeypatch):
     """The `stop` tool takes `settle` as a float straight from the caller. A
     NaN makes `deadline - monotonic()` NaN; `NaN <= 0` is False and
@@ -863,13 +857,6 @@ def _occupy_trigger(cfg: FakeCfg) -> None:
     (cfg.save_dir / cfg.artifacts.trigger).write_text("diag@someoneelse")
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=Runaway,
-    reason="Session._claim never ends when timeout is NaN and the trigger is "
-    "held: `remaining <= 0` is False for NaN, so trigger(timeout=NaN) waits "
-    "forever",
-)
 def test_a_trigger_claim_with_a_nan_budget_still_ends(tmp_path, monkeypatch):
     """`trigger`'s `timeout` arrives as a float from the caller and goes to
     `ask` -> `_claim`. While another session's request holds the slot, a NaN
@@ -897,12 +884,6 @@ def test_a_trigger_claim_with_a_nan_budget_still_ends(tmp_path, monkeypatch):
     assert len(clock.sleeps) <= 1
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=Runaway,
-    reason="Session._claim_capture never ends when timeout is NaN and another "
-    "session holds the capture lock: `remaining <= 0` is False for NaN",
-)
 def test_a_capture_lock_claim_with_a_nan_budget_still_ends(tmp_path, monkeypatch):
     """The capture path waits on the LOCK before the trigger, and has the same
     NaN hole: with a live holder (fresh lock, deadline in the future) the loop
