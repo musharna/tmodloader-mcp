@@ -120,6 +120,23 @@ keeping, not because they broke a released API.
 - **A character file cut off before the name is reported as truncated.** A
   `.plr` of 16 to 31 bytes was listed with "not a player file", which points
   at the wrong fix; the error now says the header is truncated.
+- **A full disk no longer leaves a probe file in the save directory.** The
+  configuration check writes a small file into `TMODLOADER_SAVE_DIR` to test
+  hard-link support. When that write failed after the file had been created
+  (a full disk fails on the write, not the open), the file
+  `.tmodloader-mcp-claimprobe-<pid>` was left behind. It is now removed
+  whichever step fails.
+- **`TMODLOADER_MOD_SOURCE_WIN` is compared the way Windows compares
+  paths.** Written with forward slashes (`C:/Mods/Yours`), doubled
+  separators or a `.`/`..` step, it was reported as naming a different
+  directory from `TMODLOADER_MOD_SOURCE`, and that report stops every tool.
+  The reverse also happened: `Straße` and `STRASSE`, two directories on
+  NTFS, were called one, so a real mismatch went unreported.
+- **A mod source path with `..` that leaves its drive is translated to the
+  right drive.** `/mnt/c/../d/Mods/Yours` (which WSL reads as
+  `/mnt/d/Mods/Yours`) was turned into `C:\..\d\Mods\Yours`, which
+  Windows reads as `C:\d\Mods\Yours`, so `build_mod` would build from a
+  different directory. The `..` is now resolved before translating.
 - **`save_restore` with `world` in another casing no longer loses the live
   world.** The restore accepted `MyWorld.wld` for a snapshot of `myworld`
   but then took its undo, and chose what to remove, under the caller's
