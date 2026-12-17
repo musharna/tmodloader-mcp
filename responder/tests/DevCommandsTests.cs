@@ -356,5 +356,61 @@ namespace TModLoaderMcp.DevBridge.Tests
 			Assert.True(r.IsMalformed);
 			Assert.Equal("r-abcd12", r.Id);
 		}
+
+		/// <summary>
+		/// Trim and ToLowerInvariant are .NET's, and the harness's model of this
+		/// parser (triggers.parse) has to use the same ones or its round-trip
+		/// check misreads a payload this side reads fine. The same table is
+		/// tests/test_triggers.py test_parse_follows_dotnets_whitespace_and_casing.
+		/// </summary>
+		[Fact]
+		public void TrimAndCaseAreDotNets() {
+			DevRequest r = DevCommands.Parse("diag@bob\u001f");
+			Assert.Equal("diag", r.Verb);
+			Assert.Equal("bob\u001f", r.Target);
+
+			r = DevCommands.Parse("say:hi\u001f@bob");
+			Assert.Equal("say", r.Verb);
+			Assert.Equal("bob", r.Target);
+			Assert.Equal("hi\u001f", r.Argument);
+
+			Assert.Equal("\u001fdiag", DevCommands.Parse("\u001fdiag").Verb);
+
+			r = DevCommands.Parse("diag#r-abcd\u001f");
+			Assert.Equal("diag#r-abcd\u001f", r.Verb);
+			Assert.Null(r.Id);
+
+			Assert.Equal("\u03c3\u03b1\u03c3", DevCommands.Parse("\u03a3\u0391\u03a3").Verb);
+			Assert.Equal("d\u0130ag", DevCommands.Parse("D\u0130AG").Verb);
+
+			// Positive control: real whitespace is trimmed off every field.
+			r = DevCommands.Parse("\u3000diag@\u00a0bob\u2028");
+			Assert.Equal("diag", r.Verb);
+			Assert.Equal("bob", r.Target);
+		}
+
+		/// <summary>
+		/// Every char .NET's Trim removes, spelled out. triggers._DOTNET_WHITESPACE
+		/// holds this exact list, so if a runtime ever widened char.IsWhiteSpace
+		/// this is where the two would be seen to part.
+		/// </summary>
+		[Fact]
+		public void TheWhitespaceTheHarnessModelsIsExactlyCharIsWhiteSpace() {
+			const string modelled =
+				"\t\n\u000b\u000c\r \u0085\u00a0\u1680" +
+				"\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a" +
+				"\u2028\u2029\u202f\u205f\u3000";
+			var actual = new System.Text.StringBuilder();
+			for (int c = 0; c <= 0xFFFF; c++) {
+				if (char.IsWhiteSpace((char)c)) {
+					actual.Append((char)c);
+				}
+			}
+
+			Assert.Equal(modelled, actual.ToString());
+			// Positive control on the scan: the information separators that
+			// Python counts as whitespace are not in it.
+			Assert.DoesNotContain('\u001f', actual.ToString());
+		}
 	}
 }

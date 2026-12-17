@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import stat
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
@@ -64,9 +65,12 @@ class Member:
         What a human means when they say "cloudAlpha". Used for ranking, so an
         exact hit on the thing somebody typed sorts above a signature that
         merely mentions it somewhere.
+
+        Cut at `+` as well as `.`: .NET writes a nested type as `Outer+Inner`
+        (`Terraria.NPC+HitInfo`), and the name somebody types is `HitInfo`.
         """
         head = self.path.split("(", 1)[0]
-        return head.rsplit(".", 1)[-1]
+        return head.rsplit(".", 1)[-1].rsplit("+", 1)[-1]
 
 
 def parse(text: str) -> list[Member]:
@@ -75,10 +79,15 @@ def parse(text: str) -> list[Member]:
     Skipped rather than raised on: an index is thousands of lines produced by a
     separate program, and one unreadable line is not a reason to refuse every
     question about the other thirty-six thousand.
+
+    Lines end at a newline (a CRLF's carriage return is dropped) and nowhere
+    else, because that is what the indexer writes. `str.splitlines` would also
+    split at U+2028, U+0085, a form feed and others, cutting one line in two
+    and inventing a member the index never listed.
     """
     out: list[Member] = []
-    for line in text.splitlines():
-        parts = line.split("\t")
+    for line in text.split("\n"):
+        parts = line.removesuffix("\r").split("\t")
         if len(parts) != _FIELDS:
             continue
         out.append(Member(path=parts[0], kind=parts[1], type=parts[2]))
@@ -106,6 +115,11 @@ def search(
 
     if kind is not None and kind not in KINDS:
         raise ValueError(f"{kind!r} is not one of {', '.join(KINDS)}")
+
+    if limit < 0:
+        # `scored[:-1]` is every match but one: a negative limit would hand
+        # back the near-whole index the empty-query refusal above exists for.
+        raise ValueError(f"limit must be 0 or more, not {limit}")
 
     needle = query.strip().lower()
     scored: list[tuple[int, int, str, Member]] = []
@@ -147,12 +161,34 @@ def index_path_for(cfg: Config) -> Path:
     Under the user's cache directory rather than in the install or the
     repository. The install is somebody else's, and a generated file of tens of
     thousands of lines does not belong in version control.
+
+    An empty XDG_CACHE_HOME counts as unset and a relative one is ignored, as
+    the XDG spec says: taken literally, either puts the cache under whatever
+    directory the MCP client launched the server from.
     """
-    dll = cfg.tml_dll
-    stamp = dll.stat() if dll.is_file() else None
+    return _cache_path(_stamp(cfg.tml_dll))
+
+
+def _stamp(dll: Path) -> os.stat_result | None:
+    """ONE look at the DLL, or None when there is no regular file there.
+
+    The cache key and the "is there an assembly" refusal are both answered
+    from this one result. Asked separately, a DLL missing for the first look
+    and present for the second built an index under `api-absent.txt`, which
+    then answered for a missing assembly instead of refusing.
+    """
+    try:
+        found = dll.stat()
+    except OSError:
+        return None
+    return found if stat.S_ISREG(found.st_mode) else None
+
+
+def _cache_path(stamp: os.stat_result | None) -> Path:
     key = f"{stamp.st_size}-{int(stamp.st_mtime)}" if stamp else "absent"
 
-    root = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache"))
+    configured = os.environ.get("XDG_CACHE_HOME", "")
+    root = Path(configured) if os.path.isabs(configured) else Path.home() / ".cache"
     return root / "tmodloader-mcp" / f"api-{key}.txt"
 
 
@@ -162,13 +198,18 @@ def _dotnet() -> str:
     NOT `cfg.dotnet`, which is tModLoader's own bundled runtime: that is a
     Windows executable for running the game, and this is a build of a small
     Linux console tool. Different tool, same word.
+
+    PATH first, then the user-local install at ~/.dotnet/dotnet. Never the
+    working directory: a bare `dotnet` is looked up on PATH when it runs, so
+    a file of that name in the current directory is not an SDK that can start.
     """
-    for candidate in ("dotnet", str(Path.home() / ".dotnet" / "dotnet")):
-        found = shutil.which(candidate) or (
-            candidate if Path(candidate).is_file() else None
-        )
-        if found:
-            return found
+    on_path = shutil.which("dotnet")
+    if on_path:
+        return on_path
+
+    local = Path.home() / ".dotnet" / "dotnet"
+    if local.is_file():
+        return str(local)
 
     raise ApiError(
         "no dotnet SDK on PATH, and the API index is built by a small C# tool "
@@ -184,16 +225,17 @@ def ensure_index(cfg: Config, *, timeout: float = 300.0) -> Path:
     `dotnet build` plus a metadata read of the game assembly, which is seconds
     rather than minutes, but it is not something to do on every question.
     """
-    cached = index_path_for(cfg)
-    if cached.is_file() and cached.stat().st_size > 0:
-        return cached
-
     dll = cfg.tml_dll
-    if not dll.is_file():
+    stamp = _stamp(dll)
+    if stamp is None:
         raise ApiError(
             f"there is no tModLoader.dll at {dll}, so there is no API to index. "
             "Check TMODLOADER_DIR."
         )
+
+    cached = _cache_path(stamp)
+    if cached.is_file() and cached.stat().st_size > 0:
+        return cached
 
     tool = Path(__file__).resolve().parent.parent.parent / "tools" / "ApiIndex"
     if not (tool / "ApiIndex.csproj").is_file():
@@ -245,10 +287,19 @@ def _run(command: list[str], *, timeout: float, what: str) -> None:
     `check=False` plus an explicit raise rather than `check=True`: a
     CalledProcessError carries the return code and hides the output, and the
     output is the only part anybody can act on.
+
+    Decoded with `errors="replace"`: under strict decoding one undecodable
+    byte escaped as UnicodeDecodeError instead of this ApiError, and lost the
+    output with it.
     """
     try:
         proc = subprocess.run(
-            command, capture_output=True, text=True, timeout=timeout, check=False
+            command,
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=timeout,
+            check=False,
         )
     except subprocess.TimeoutExpired:
         raise ApiError(f"{what} did not finish within {timeout:.0f}s") from None
