@@ -219,6 +219,36 @@ keeping, not because they broke a released API.
 - `saves.forget` reports a deletion that fails partway instead of claiming
   success, and removes the manifest first so a half-deleted snapshot is
   never readable.
+- **Captures from the thousandth on are visible again.** `shot` numbers
+  captures `001`, `002`, ... and carries on to `1000`, but `captures`,
+  `read_capture`, `capture://` and `prune_captures` only recognised a
+  three-digit number. Every capture after the 999th was silently missing
+  from all four, and the number never resets, because the next one is
+  counted from the highest already on disk even after a prune.
+- **`prune_captures` deletes only the capture files it lists, never what a
+  link points at.** A link in the save directory named like a capture made
+  the prune delete the link's target, which could be the newest capture it
+  was told to keep or another file beside it, while the link itself stayed.
+  It now deletes the listed entry. `read_capture` also refuses a capture-named
+  link whose target is not a capture file, where it used to return that
+  file's bytes.
+- **A folder named like a capture no longer breaks `prune_captures` halfway.**
+  The folder was listed as a capture, and deleting it raised
+  `IsADirectoryError` after older captures had already been removed. A folder
+  is not a capture, so it is no longer listed, counted or deleted.
+- **A capture name too long for the disk is refused instead of crashing the
+  tool.** `read_capture` reported a bare `File name too long` as a tool crash.
+  It now gives the same kind of refusal as any other name it cannot serve.
+- A capture number written with non-ASCII digits, such as Arabic-Indic
+  digits, is no longer treated as a capture. `shot` never writes one.
+- **`captures` lists the 1000th capture after the 999th.** The list was
+  sorted as text, so `-1000-` came before `-999-` and the capture just taken
+  was not the last entry. Each player's captures are now in the order `shot`
+  numbered them, and `prune_captures` reports what it removed in that order.
+- **A capture name too long for the disk gets the same refusal on every
+  Python.** On 3.14 it read as "there is no capture called ..." and on 3.12
+  and 3.13 as "cannot be looked up"; it is now "cannot be looked up"
+  everywhere.
 
 ## [0.8.0] - 2026-11-19
 

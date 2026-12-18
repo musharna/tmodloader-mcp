@@ -346,11 +346,6 @@ def test_a_shot_is_listed_read_and_pruned_by_captures(tmp_path, monkeypatch):
     assert captures.prune(cfg.save_dir, MOD, keep=2) == []
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="shot names capture 1000+ with a 4-digit index that capture_pattern "
-    "(\\d{3}) rejects, so captures/read_capture/prune can never see it",
-)
 def test_the_thousandth_capture_is_still_a_capture(tmp_path, monkeypatch):
     cfg = _cfg(tmp_path)
     _shooting(monkeypatch, cfg)

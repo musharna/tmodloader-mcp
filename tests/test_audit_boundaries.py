@@ -580,13 +580,16 @@ def test_prune_refuses_a_negative_keep_and_deletes_nothing(tmp_path):
     assert captures_mod.prune(tmp_path, "Biomancy", keep=1) == names[:1]
 
 
-def test_capture_index_must_be_exactly_three_digits(tmp_path):
+def test_capture_index_is_three_or_more_ascii_digits(tmp_path):
+    """`shot` writes `{index:03d}`: at least three digits, and four from the
+    1000th capture on, so the boundary is below three, not above it."""
     pattern = captures_mod.capture_pattern("Biomancy")
 
     assert pattern.match(_capture_name("000"))
     assert pattern.match(_capture_name("999"))
+    assert pattern.match(_capture_name("1000"))
     assert not pattern.match(_capture_name("99"))
-    assert not pattern.match(_capture_name("1000"))
+    assert not pattern.match(_capture_name("\u0661\u0662\u0663"))
     assert not pattern.match(_capture_name("001", region=""))
     assert not pattern.match(_capture_name("001") + "\n")
 
@@ -603,15 +606,6 @@ def _shooting_session(tmp_path, monkeypatch) -> Session:
     return sess
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "Session.shot names capture 1000+ with `{index:03d}` (4 digits) but "
-        "capture_pattern needs exactly 3, so captures/read_capture/prune "
-        "never see it"
-    ),
-)
 def test_the_thousandth_capture_is_still_a_capture(tmp_path, monkeypatch):
     sess = _shooting_session(tmp_path, monkeypatch)
     drop = sess.cfg.artifact(sess.artifacts.shot, server=False)
@@ -641,15 +635,6 @@ def test_capture_names_that_are_empty_or_paths_are_refused(tmp_path):
             captures_mod.read(tmp_path, "Biomancy", bad)
 
 
-@pytest.mark.xfail(
-    _IS_FILE_RAISES_ON_LONG_NAMES,
-    strict=True,
-    raises=OSError,
-    reason=(
-        "captures.contained: a capture-shaped name longer than NAME_MAX raises "
-        "a raw OSError(ENAMETOOLONG) from is_file instead of CaptureError"
-    ),
-)
 def test_a_capture_name_longer_than_the_filesystem_allows_is_a_refusal(tmp_path):
     (name,) = _captures(tmp_path, 1)
     long_name = _capture_name("001", region="a" * _NAME_MAX)
@@ -657,7 +642,9 @@ def test_a_capture_name_longer_than_the_filesystem_allows_is_a_refusal(tmp_path)
     assert captures_mod.capture_pattern("Biomancy").match(long_name)
 
     assert captures_mod.read(tmp_path, "Biomancy", name) == _png()
-    with pytest.raises(captures_mod.CaptureError, match=r"there is no capture"):
+    # The same refusal on every Python: `contained` stats the name itself
+    # rather than asking `Path.is_file`, whose answer differs by version.
+    with pytest.raises(captures_mod.CaptureError, match=r"cannot be looked up"):
         captures_mod.read(tmp_path, "Biomancy", long_name)
 
 

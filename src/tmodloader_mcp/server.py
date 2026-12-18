@@ -904,7 +904,7 @@ def shot(region: str, target: str | None = None, timeout: float = 60.0) -> ShotO
 @_serialized
 @_surfaces_refusals
 def captures() -> dict[str, list[str]]:
-    """Every capture in the save directory, newest last.
+    """Every capture in the save directory, newest last for each player.
 
     Names, not paths — a path handed out is a path that can come back changed,
     and `read_capture` deliberately accepts only a name.

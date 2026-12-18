@@ -205,10 +205,6 @@ PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
 SIBLING = b'{"settings": "the user\'s own"}'
 
 
-@_xfail(
-    "captures.read serves a non-capture file through a capture-named symlink "
-    "to a sibling in the save directory (containment checks only the parent)"
-)
 def test_read_refuses_a_capture_named_link_to_a_sibling_file(tmp_path):
     (tmp_path / REAL).write_bytes(PNG)
     (tmp_path / "config.json").write_bytes(SIBLING)
@@ -224,10 +220,6 @@ def test_read_refuses_a_capture_named_link_to_a_sibling_file(tmp_path):
     raise Reproduced(f"read_capture({LINK!r}) returned config.json: {served!r}")
 
 
-@_xfail(
-    "captures.prune unlinks the RESOLVED target of a capture-named symlink, so "
-    "prune_captures deletes a non-capture sibling (config.json) and keeps the link"
-)
 def test_prune_never_deletes_a_non_capture_through_a_link(tmp_path):
     (tmp_path / REAL).write_bytes(PNG)
 

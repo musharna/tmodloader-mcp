@@ -619,11 +619,6 @@ def test_shots_are_listed_read_back_and_pruned_end_to_end(install):
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="session.shot numbers captures with {index:03d}, which grows to four "
-    "digits at 1000, while captures.capture_pattern accepts exactly \\d{3}",
-)
 def test_the_thousandth_capture_is_still_visible_to_captures(install):
     """The index comes from the highest number ON DISK, and `prune` keeps the
     newest, so an agent that shoots in a loop and prunes reaches 1000 with a
@@ -646,11 +641,6 @@ def test_the_thousandth_capture_is_still_visible_to_captures(install):
     assert Path(thousandth["path"]).name in listed, listed
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="captures.contained resolves a capture-named symlink and returns the "
-    "TARGET, so prune_captures unlinks a non-capture file in the save directory",
-)
 def test_prune_never_deletes_a_file_that_is_not_a_capture(install):
     """`prune`'s docstring: a symlink named like a capture "passes the pattern
     while resolving somewhere else entirely. `contained` is what notices." It
