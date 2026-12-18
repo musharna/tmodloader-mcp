@@ -405,11 +405,43 @@ def test_the_thousandth_capture_is_still_a_capture(tmp_path):
     late = _shot(tmp_path, 1000, age=10)
     early = _shot(tmp_path, 999, age=100)
 
-    assert captures.available(tmp_path, "Biomancy") == sorted([late.name, early.name])
+    assert captures.available(tmp_path, "Biomancy") == [early.name, late.name]
     assert captures.read(tmp_path, "Biomancy", late.name) == b"\x89PNG"
     # Prune sees it too, and as the NEWER file it is the one kept.
     assert captures.prune(tmp_path, "Biomancy", keep=1) == [early.name]
     assert captures.available(tmp_path, "Biomancy") == [late.name]
+
+
+def test_captures_past_999_still_list_newest_last(tmp_path):
+    """`captures` promises "newest last", and for one player the number IS the
+    order `shot` wrote them in. Sorting the names as text put `-1000-` before
+    `-999-` (and `-10000-` before `-9999-`), so an agent reading the last entry
+    as "the capture I just took" got the 999th instead of the 1000th - which
+    only became reachable once `-1000-` was visible at all (review gate)."""
+    names = [_shot(tmp_path, i).name for i in (998, 999, 1000, 1001, 9999, 10000)]
+    # Another player's captures, to show the per-player order is not
+    # interleaved by index across players.
+    other = [_shot(tmp_path, i, token="ab-0001").name for i in (2, 1000)]
+
+    listed = captures.available(tmp_path, "Biomancy")
+    assert listed == other + names
+    assert listed[-1] == names[-1]
+
+    # Positive control: three-digit captures still list in plain numeric
+    # order, which text order already got right.
+    for path in tmp_path.iterdir():
+        path.unlink()
+    small = [_shot(tmp_path, i).name for i in (1, 2, 10, 100)]
+    assert captures.available(tmp_path, "Biomancy") == small
+
+
+def test_prune_reports_what_it_removed_in_listing_order(tmp_path):
+    """`prune`'s removed list is in the same order `captures` lists them, so a
+    removal past 999 does not read as the oldest one coming last."""
+    names = [_shot(tmp_path, i, age=2000 - i).name for i in (999, 1000, 1001)]
+
+    assert captures.prune(tmp_path, "Biomancy", keep=1) == names[:2]
+    assert captures.available(tmp_path, "Biomancy") == names[2:]
 
 
 def test_a_non_ascii_digit_is_not_an_index():

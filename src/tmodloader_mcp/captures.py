@@ -107,16 +107,38 @@ def _entries(save_dir: Path, mod_name: str) -> list[Path]:
     ]
 
 
+def _listing_order(name: str) -> tuple[str, int, str]:
+    """Sort key for a capture name: per player, in the order `shot` took them.
+
+    The index is a NUMBER, and text order is only number order while every
+    index has the same width: `-1000-` sorts before `-999-` as text, so the
+    capture just taken was listed among the oldest. What comes before the
+    index (mod and player token) and after it (region) still sort as text, so
+    one player's captures stay together.
+
+    Split from the RIGHT: the region is `[a-z]+` and the index `[0-9]+`, so
+    neither holds a dash, and the last two dashes of a name `capture_pattern`
+    accepted are exactly the index's - whatever dashes the token holds.
+    """
+    head, index, region = name.rsplit("-", 2)
+    return (head, int(index), region)
+
+
+def _in_listing_order(names: list[str]) -> list[str]:
+    return sorted(names, key=_listing_order)
+
+
 def available(save_dir: Path, mod_name: str) -> list[str]:
-    """Every capture THIS MOD wrote, sorted, names only.
+    """Every capture THIS MOD wrote, names only, oldest first per player.
 
     Names rather than paths for the same reason `read` takes one: a path handed
-    out is a path that can come back changed.
+    out is a path that can come back changed. Ordered by the number `shot`
+    gave each one (see `_listing_order`), not by the text of the name.
     """
     if not save_dir.is_dir():
         return []
 
-    return sorted(entry.name for entry in _entries(save_dir, mod_name))
+    return _in_listing_order([entry.name for entry in _entries(save_dir, mod_name)])
 
 
 def contained(
@@ -176,11 +198,18 @@ def contained(
         )
 
     # A name the grammar accepts can still be one the DISK cannot hold - the
-    # token and index have no length ceiling - and `is_file` raises a bare
-    # `OSError` (ENAMETOOLONG) for it, which the server reports as a crash in
-    # the tool rather than as a refusal. It is a capture that cannot exist.
+    # token and index have no length ceiling - and the lookup fails with a bare
+    # `OSError` (ENAMETOOLONG), which the server reports as a crash in the tool
+    # rather than as a refusal. It is a capture that cannot exist.
+    #
+    # `stat`, not `Path.is_file`: what `is_file` does with that error depends
+    # on the Python - 3.12 and 3.13 raise it, 3.14 swallows every OSError and
+    # answers False - so the same name got two different refusals. Only
+    # "nothing there" means absent; any other failure is named as one.
     try:
-        is_file = target.is_file()
+        is_file = stat.S_ISREG(target.stat().st_mode)
+    except (FileNotFoundError, NotADirectoryError):
+        is_file = False
     except OSError as exc:
         raise CaptureError(
             f"{name!r} cannot be looked up in {root}: {exc.strerror or exc}"
@@ -262,4 +291,4 @@ def prune(save_dir: Path, mod_name: str, *, keep: int) -> list[str]:
     for path in doomed:
         path.unlink(missing_ok=True)
 
-    return sorted(path.name for path in doomed)
+    return _in_listing_order([path.name for path in doomed])

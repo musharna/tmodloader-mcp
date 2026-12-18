@@ -124,17 +124,22 @@ def test_prune_partitions_the_captures_into_newest_kept_and_the_rest_removed(
 
         ages = rng.sample(range(10, 10_000, 7), count)
         by_age = {}
+        shot_order = []
         for i, age in enumerate(ages, start=1):
             path = save / f"biomancy-shot-n43n-003f-{i * 499:03d}-full.png"
             path.write_bytes(PNG)
             os.utime(path, (now - age, now - age))
             by_age[path.name] = age
+            shot_order.append(path.name)
         before = set(by_age)
 
         removed = captures.prune(save, MOD, keep=keep)
         remaining = captures.available(save, MOD)
 
-        assert removed == sorted(removed)
+        # Listed in the order `shot` numbered them, which past 999 is not the
+        # text order (`-1497-` before `-499-`).
+        assert removed == [name for name in shot_order if name in removed]
+        assert remaining == [name for name in shot_order if name in remaining]
         assert set(removed).isdisjoint(remaining)
         assert set(removed) | set(remaining) == before
         newest = sorted(before, key=lambda n: by_age[n])[: min(keep, count)]

@@ -241,6 +241,14 @@ keeping, not because they broke a released API.
   It now gives the same kind of refusal as any other name it cannot serve.
 - A capture number written with non-ASCII digits, such as Arabic-Indic
   digits, is no longer treated as a capture. `shot` never writes one.
+- **`captures` lists the 1000th capture after the 999th.** The list was
+  sorted as text, so `-1000-` came before `-999-` and the capture just taken
+  was not the last entry. Each player's captures are now in the order `shot`
+  numbered them, and `prune_captures` reports what it removed in that order.
+- **A capture name too long for the disk gets the same refusal on every
+  Python.** On 3.14 it read as "there is no capture called ..." and on 3.12
+  and 3.13 as "cannot be looked up"; it is now "cannot be looked up"
+  everywhere.
 
 ## [0.8.0] - 2026-11-19
 
