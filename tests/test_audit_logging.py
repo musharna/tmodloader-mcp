@@ -35,6 +35,16 @@ from tmodloader_mcp import config as config_mod
 from tmodloader_mcp import logs as logs_mod
 from tmodloader_mcp import server as server_mod
 
+
+class Reproduced(AssertionError):
+    """Raised ONLY by the check that reproduces a recorded defect.
+
+    Each strict xfail below names it as `raises=`, so a positive control that
+    breaks (a plain `assert`, an `AssertionError`) fails the test outright
+    instead of being absorbed as the known defect.
+    """
+
+
 _CFG = config_mod.Config(
     tml_dir=Path("/mnt/c/tModLoader"),
     save_dir=Path("/mnt/c/save"),
@@ -215,16 +225,6 @@ def test_undecodable_bytes_are_replaced_not_refused(tmp_path, monkeypatch):
     assert server_mod.logs(name="client.log", contains="AFTER")["lines"] == ["after"]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=zipfile.BadZipFile,
-    reason=(
-        "logs.py:_from_archive opens Old/*.zip unguarded: a torn/corrupt archive "
-        "raises BadZipFile, which _REFUSALS does not cover, so the caller gets "
-        "a masked 'Error executing tool logs' naming neither the archive nor "
-        "the cause"
-    ),
-)
 def test_a_torn_archive_is_refused_with_its_name(tmp_path, monkeypatch):
     """tModLoader writes `Old/<run>.zip` while a new run starts. Asked for
     `previous` in that window - which is exactly when it is asked for, right
@@ -254,6 +254,7 @@ def test_a_torn_archive_is_refused_with_its_name(tmp_path, monkeypatch):
 
 @pytest.mark.xfail(
     strict=True,
+    raises=Reproduced,
     reason=(
         "logs.py:watch_for returns next_offset at the END of the chunk it read, "
         "not after the matched line, so a chained watch from that offset never "
@@ -282,11 +283,11 @@ def test_a_chained_watch_still_sees_the_line_after_the_first_match(tmp_path):
         tml, "client.log", contains="world loaded", offset=first.next_offset, timeout=0
     )
 
-    assert second.matched, (
-        f"'world loaded' is on disk but a watch resumed at {first.next_offset} "
-        "could not see it"
-    )
-    assert second.lines == ["world loaded"]
+    if not second.matched or second.lines != ["world loaded"]:
+        raise Reproduced(
+            f"'world loaded' is on disk but a watch resumed at "
+            f"{first.next_offset} could not see it: {second.lines!r}"
+        )
 
 
 # ---- build_mod: a failure must carry its evidence ---------------------------
@@ -323,6 +324,7 @@ def test_a_timed_out_build_says_how_long_it_waited_not_what_failed(monkeypatch):
 
 @pytest.mark.xfail(
     strict=True,
+    raises=Reproduced,
     reason=(
         "build.py:BuildResult.summary renders a failed build as counts only, and "
         "server.py:BuildOut carries no output field, so build_mod (and restart's "
@@ -347,11 +349,13 @@ def test_a_failed_compile_shows_the_caller_the_error_line(monkeypatch):
 
     assert failed["ok"] is False
     assert failed["errors"] == 1
-    assert COMPILER_ERROR in failed["summary"]
+    if COMPILER_ERROR not in failed["summary"]:
+        raise Reproduced(f"no compiler error line in {failed['summary']!r}")
 
 
 @pytest.mark.xfail(
     strict=True,
+    raises=Reproduced,
     reason=(
         "build.py:BuildResult.summary turns output with no compiler verdict into "
         "'build failed: 0 error(s), 0 warning(s)', dropping tModLoader's own "
@@ -366,15 +370,24 @@ def test_a_build_that_never_reached_the_compiler_says_why(monkeypatch):
     timeouts; the reason tModLoader printed is the only evidence and must
     survive into the summary."""
     monkeypatch.setattr(server_mod, "_cfg", lambda: _CFG)
-    monkeypatch.setattr(build_mod.subprocess, "run", _completed("", NO_VERDICT))
 
+    # Positive control: a build that DOES reach the compiler reports the
+    # compiler's own verdict.
+    monkeypatch.setattr(build_mod.subprocess, "run", _completed(CLEAN_BUILD))
+    assert server_mod.build_mod()["summary"] == (
+        "Compilation finished with 0 errors and 0 warnings"
+    )
+
+    monkeypatch.setattr(build_mod.subprocess, "run", _completed("", NO_VERDICT))
     got = server_mod.build_mod()
 
-    # Positive control on the verdict itself: this is not success.
+    # The verdict itself is right - this is not success - and the game was
+    # not open; neither is the defect.
     assert got["ok"] is False
     assert got["game_was_open"] is False
-    assert "Could not find mod source directory" in got["summary"]
-    assert "0 error(s)" not in got["summary"]
+    summary = got["summary"]
+    if "Could not find mod source directory" not in summary or "0 error(s)" in summary:
+        raise Reproduced(f"tModLoader's reason is not in {summary!r}")
 
 
 # ---- the API indexer's steps: failing LOUD with what was said ---------------
