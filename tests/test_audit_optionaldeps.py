@@ -42,6 +42,16 @@ from tmodloader_mcp import server as server_mod
 from tmodloader_mcp import session as session_mod
 from tmodloader_mcp.session import Session, SessionError
 
+
+class Reproduced(AssertionError):
+    """Raised ONLY by the check that reproduces a recorded bug.
+
+    An xfail that names plain `AssertionError` also absorbs its own positive
+    control's `assert`, so a control broken for another reason read as the
+    known bug. Naming this subclass instead lets a broken control fail.
+    """
+
+
 ROOT = Path(__file__).resolve().parent.parent
 
 WORLD = r"C:\Worlds\Fake.wld"
@@ -125,18 +135,12 @@ def _bundled_dotnet(cfg, body: str) -> Path:
 # ---- tModLoader's bundled runtime is absent ---------------------------------
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=FileNotFoundError,
-    reason="build.build() spawns <TMODLOADER_DIR>/dotnet/dotnet.exe unchecked, "
-    "and config.check never asks for it, so build_mod leaks FileNotFoundError",
-)
 def test_build_mod_without_the_bundled_dotnet_refuses_by_name(install, tmp_path):
     """`build_mod` on an install that `config.check` accepts but that has no
     `dotnet/dotnet.exe` (a copy that has never been started, or a pruned one).
 
-    The caller should get a refusal naming the file. It gets `FileNotFoundError`
-    out of `subprocess.run`, which `_surfaces_refusals` does not convert, so
+    The caller should get a refusal naming the file. It got `FileNotFoundError`
+    out of `subprocess.run` (fixed on master), which `_surfaces_refusals` does not convert, so
     over MCP the reason is replaced by "Error executing tool build_mod".
     """
     cfg = install
@@ -163,7 +167,7 @@ def test_build_mod_without_the_bundled_dotnet_refuses_by_name(install, tmp_path)
         f"{cfg.tml_dir}|tModLoader.dll|-server|-build|C:\\Mods\\Fakemod|"
     )
 
-    # THE BUG: the same install without the runtime.
+    # The bug this pins (fixed): the same install without the runtime.
     cfg.dotnet.unlink()
     with pytest.raises(ToolError) as refused:
         server_mod.build_mod(timeout=60.0)
@@ -366,21 +370,16 @@ def test_no_dotnet_sdk_anywhere_is_refused_with_the_install_hint(tmp_path, monke
     assert api._dotnet() == str(on_path)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="api._dotnet() also tests Path('dotnet').is_file() against the "
-    "working directory, so a stray file named dotnet there stands in for an SDK",
-)
 def test_a_file_named_dotnet_in_the_working_directory_is_not_an_sdk(
     tmp_path, monkeypatch
 ):
     """With no SDK anywhere, a plain file called `dotnet` in the server's
-    working directory turns the install hint into "could not start".
+    working directory turned the install hint into "could not start" (fixed
+    on master; this pins it).
 
-    `_dotnet` returns the bare name "dotnet" because `Path("dotnet")` resolves
-    against the cwd, and `subprocess` then looks the bare name up on PATH,
-    where it is not - so the caller is told the indexer "could not start" and
+    `_dotnet` returned the bare name "dotnet" because `Path("dotnet")` resolved
+    against the cwd, and `subprocess` then looked the bare name up on PATH,
+    where it is not - so the caller was told the indexer "could not start" and
     never that there is no SDK.
     """
     work = _no_sdk_env(tmp_path, monkeypatch)
@@ -441,7 +440,7 @@ _PROBE = textwrap.dedent(
 
 @pytest.mark.xfail(
     strict=True,
-    raises=AssertionError,
+    raises=Reproduced,
     reason="the wheel ships src/tmodloader_mcp only, so an installed "
     "api_search cannot find tools/ApiIndex even with a .NET SDK present",
 )
@@ -507,5 +506,5 @@ def test_api_search_from_the_installed_wheel_can_find_its_indexer(tmp_path):
 
     wheel_file, wheel_answer = probe(python)
     assert Path(wheel_file).is_relative_to(venv), "probed the checkout, not the wheel"
-    assert not wheel_answer.startswith("the indexer is missing from"), wheel_answer
-    assert wheel_answer == NO_SDK
+    if wheel_answer != NO_SDK:
+        raise Reproduced(wheel_answer)
