@@ -53,6 +53,14 @@ from tmodloader_mcp import (
 from tmodloader_mcp import config as config_mod
 from tmodloader_mcp.session import Session
 
+#: .NET's `Trim` and `ToLowerInvariant` as `triggers` models them for the mod.
+#: That model is checked against the real runtime elsewhere (the .NET-derived
+#: vectors in `tests/test_triggers.py` and
+#: `DevCommandsTests.TheWhitespaceTheHarnessModelsIsExactlyCharIsWhiteSpace`);
+#: here it is only the rule the invariants are stated in.
+_dotnet_trim = triggers._dotnet_trim
+_dotnet_lower = triggers._dotnet_lower
+
 # ---- generators ------------------------------------------------------------
 
 #: Characters that have broken parsers like these before: every delimiter the
@@ -199,10 +207,13 @@ def test_trigger_parse_is_total_and_returns_trimmed_nonempty_fields():
         got = triggers.parse(payload)
         if got is None:
             continue
-        assert got.command == got.command.lower(), payload
+        # .NET's ToLowerInvariant and Trim, which the mod applies (master
+        # models them in `triggers`); Python's lower/strip differ on U+0130
+        # and U+001C-U+001F.
+        assert got.command == _dotnet_lower(got.command), payload
         for field in (got.command, got.target, got.argument):
             if field is not None and got.command != "capture":
-                assert field and field == field.strip(), (payload, got)
+                assert field and field == _dotnet_trim(field), (payload, got)
         assert "@" not in got.command and ":" not in got.command, (payload, got)
         if got.argument is not None:
             assert "@" not in got.argument, (payload, got)
@@ -215,6 +226,11 @@ def test_trigger_parse_is_total_and_returns_trimmed_nonempty_fields():
     )
     assert triggers.parse("") == triggers.Request("capture")
     assert triggers.parse("shot:@bob") is None
+    # The mod's rules, not Python's: U+0130 stays one character when lowered,
+    # and U+001F is not whitespace to `Trim`, so it stays on the argument.
+    assert triggers.parse("\u0130X : arg\x1f @ Bob") == triggers.Request(
+        "\u0130x", "Bob", "arg\x1f"
+    )
 
 
 _SERVED = commands.CommandSet(
@@ -267,7 +283,7 @@ def test_player_token_is_total_and_always_inside_the_capture_grammar():
     for _ in range(3000):
         name = _text(rng, 20)
         token = triggers.player_token(name)
-        if not name.strip():
+        if not _dotnet_trim(name):
             assert token is None, repr(name)
             continue
         assert grammar.match(token), (name, token)
@@ -614,10 +630,11 @@ def test_api_parse_keeps_exactly_the_three_field_lines():
     rng = random.Random(0xA91)
     for _ in range(2000):
         text = _text(rng, 60, HOSTILE + ["\t", "\t", "\t"])
+        # A line ends at LF, with a CRLF's CR dropped, and nowhere else: what
+        # the indexer writes. `splitlines` also breaks at U+2028 or U+0085.
+        lines = [line.removesuffix("\r") for line in text.split("\n")]
         assert api.parse(text) == [
-            api.Member(*line.split("\t"))
-            for line in text.splitlines()
-            if line.count("\t") == 2
+            api.Member(*line.split("\t")) for line in lines if line.count("\t") == 2
         ], text
 
 
@@ -876,13 +893,15 @@ def test_read_since_reassembles_a_growing_log_exactly_at_line_boundaries(tmp_pat
 
 
 def _expected_restart(content: bytes, fingerprint: str) -> bool:
-    """The rotation rule, stated from `read_since`'s docstring."""
-    head, _, digest = fingerprint.partition(":")
-    try:
-        covered = int(head)
-    except ValueError:
+    """The rotation rule, stated from `_same_log`'s docstring: anything
+    `_fingerprint` could not have written - not `<ASCII digits>:<12 lowercase
+    hex>`, or a head of 0 or more than the 4096 bytes it hashes - is no
+    information, and no information is not a rotation."""
+    shape = re.fullmatch(r"([0-9]{1,9}):([0-9a-f]{12})", fingerprint)
+    if shape is None:
         return False
-    if covered <= 0 or not digest:
+    covered, digest = int(shape.group(1)), shape.group(2)
+    if not 0 < covered <= 4096:
         return False
     if covered > len(content):
         return True
@@ -955,9 +974,13 @@ def test_tail_filters_before_it_tails_exactly():
         text = _text(rng, 60)
         needle = rng.choice([None, "", "a", "A", "É", "true"])
         lines = rng.randint(0, 12)
-        kept = text.splitlines()
+        # A log line ends at LF, CRLF or CR and nowhere else, and `contains`
+        # is caseless by casefold: `logs.tail`'s documented rules.
+        kept = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+        if kept[-1] == "":
+            kept.pop()
         if needle:
-            kept = [line for line in kept if needle.lower() in line.lower()]
+            kept = [line for line in kept if needle.casefold() in line.casefold()]
         expected = kept[max(0, len(kept) - lines) :] if lines else []
         assert logs.tail(text, contains=needle, lines=lines) == expected, (text, needle)
     with pytest.raises(ValueError, match="not a number of lines"):
@@ -966,8 +989,10 @@ def test_tail_filters_before_it_tails_exactly():
 
 
 # =============================================================================
-# DEFECTS FOUND BY THIS AUDIT. Each fails today for the reason given; remove
-# the marker with the fix (strict=True turns a fixed bug into a failing XPASS).
+# DEFECTS FOUND BY THIS AUDIT. A test still marked xfail fails today for the
+# reason given; remove the marker with the fix (strict=True turns a fixed bug
+# into a failing XPASS). An unmarked one here was fixed on master and now pins
+# the fix.
 # =============================================================================
 
 
@@ -1000,12 +1025,6 @@ class _FakeCfg:
         return self.root / (f"server-{name}" if server else name)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=captures.CaptureError,
-    reason="capture 1000 onward is written as -1000- but capture_pattern only "
-    "accepts \\d{3}, so shot's own captures become unreadable and unprunable",
-)
 def test_the_thousandth_capture_is_still_a_capture(tmp_path, monkeypatch):
     cfg = _FakeCfg(tmp_path)
     names = triggers.artifacts_for("Biomancy", "n43n")
@@ -1034,14 +1053,7 @@ def test_the_thousandth_capture_is_still_a_capture(tmp_path, monkeypatch):
     assert kept.name in captures.available(tmp_path, "Biomancy")
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=OverflowError,
-    reason="read_since hands a client-supplied fingerprint's length straight to "
-    "file.read(), so a mangled one past 2**63 raises OverflowError (MemoryError "
-    "for ~1e13) instead of being treated as no information",
-)
-def test_a_fingerprint_claiming_a_huge_head_is_a_rotation_not_a_crash(tmp_path):
+def test_a_fingerprint_claiming_a_huge_head_is_no_information_not_a_crash(tmp_path):
     root = _log_dir(tmp_path)
     (root / logs.LOG_DIR / "client.log").write_bytes(b"one\ntwo\n")
     real = logs.read_since(root, "client.log", offset=4)
@@ -1055,19 +1067,15 @@ def test_a_fingerprint_claiming_a_huge_head_is_a_rotation_not_a_crash(tmp_path):
         == "two\n"
     )
 
+    # A head no fingerprint can cover is one this server never wrote, so it
+    # is NO INFORMATION (the docstring's rule for a mangled value): the read
+    # resumes at the offset instead of crashing on a read of that size.
     got = logs.read_since(
         root, "client.log", offset=4, fingerprint="99999999999999999999:abcdef012345"
     )
-    assert (got.restarted, got.text) == (True, "one\ntwo\n")
+    assert (got.restarted, got.text) == (False, "two\n")
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=zipfile.BadZipFile,
-    reason="logs(previous=True) opens the newest Old/*.zip unguarded, so a "
-    "truncated or corrupt archive leaks zipfile.BadZipFile, which the MCP layer "
-    "masks as 'Error executing tool'",
-)
 def test_a_corrupt_newest_archive_is_a_log_error(tmp_path):
     root = _log_dir(tmp_path)
     old = root / logs.LOG_DIR / logs.ARCHIVE_DIR
@@ -1138,13 +1146,6 @@ def test_enabled_json_entries_that_are_not_names_are_not_reported_as_mods(tmp_pa
     assert names == ["Biomancy"], names
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=RecursionError,
-    reason="saves.read catches ValueError/KeyError/TypeError but not json.loads' "
-    "RecursionError, so one deeply nested snapshot.json crashes read() and every "
-    "listing instead of counting that snapshot as absent",
-)
 def test_a_deeply_nested_manifest_is_an_absent_snapshot(tmp_path):
     cfg = _cfg(tmp_path)
     (cfg.save_dir / "Worlds" / "W.wld").write_bytes(b"w")
@@ -1162,13 +1163,6 @@ def test_a_deeply_nested_manifest_is_an_absent_snapshot(tmp_path):
     assert saves.listing(cfg) == (good,)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=TypeError,
-    reason="_read_record checks the restore record's state but not that from/undo "
-    "are labels, so a non-string one reaches snapshot_root / label and restore "
-    "raises TypeError (masked by MCP) instead of SaveError naming the record",
-)
 def test_a_restore_record_naming_a_non_label_is_a_save_error(tmp_path):
     cfg = _cfg(tmp_path)
     (cfg.save_dir / "Worlds" / "W.wld").write_bytes(b"w")
@@ -1184,13 +1178,6 @@ def test_a_restore_record_naming_a_non_label_is_a_save_error(tmp_path):
         saves.restore(cfg, "first", pids=_no_pids)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=pytest.fail.Exception,
-    reason="api.search slices scored[:limit] unchecked, so limit=-1 (passed "
-    "straight through by the api_search tool) returns every match but the "
-    "worst instead of refusing",
-)
 def test_a_negative_search_limit_is_refused():
     members = [api.Member(f"Terraria.Main.rain{i}", "field", "int") for i in range(5)]
     assert len(api.search(members, "rain", limit=5)) == 5
@@ -1200,13 +1187,6 @@ def test_a_negative_search_limit_is_refused():
         api.search(members, "rain", limit=-1)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="parse_published keeps only parts[2] of a line, so a summary holding a "
-    "tab (DevCommandRegistry strips only CR/LF) is cut at it, though the "
-    "docstring says the summary 'may itself contain tabs and is taken whole'",
-)
 def test_a_published_summary_with_a_tab_is_taken_whole():
     # What DevCommandRegistry.Publish writes for Register("say", true,
     # "say\tsomething", ...): name, TAB, arg, TAB, the summary as registered
