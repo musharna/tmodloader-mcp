@@ -171,13 +171,6 @@ def test_a_stamp_that_is_not_a_finite_time_costs_nothing(tmp_path, written):
 # ---- captures: a name inside the directory is not yet a capture ----------
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=DID_NOT_RAISE,
-    reason="captures.contained checks the NAME and the resolved PARENT but not "
-    "the resolved name, so a capture-shaped symlink to another file in the "
-    "save directory serves that file's bytes through read_capture",
-)
 def test_a_capture_shaped_symlink_to_a_save_file_is_not_served(tmp_path):
     """The module's third rule: "the name must look like a capture, because
     the save directory also holds diag dumps, heartbeats, trigger files and
@@ -199,13 +192,6 @@ def test_a_capture_shaped_symlink_to_a_save_file_is_not_served(tmp_path):
         captures.read(tmp_path, MOD, link.name)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="captures.prune unlinks the RESOLVED path contained() returns, so "
-    "pruning a capture-shaped symlink deletes the file it points at (a world "
-    "in the save directory) and leaves the symlink",
-)
 def test_pruning_a_capture_shaped_symlink_never_deletes_what_it_points_at(tmp_path):
     """The most destructive of the audit's findings: `prune_captures(keep=N)`
     deleting the player's world. The link sorts by its TARGET's mtime (the
@@ -240,14 +226,6 @@ def test_pruning_a_capture_shaped_symlink_never_deletes_what_it_points_at(tmp_pa
     assert (save / _capture_name("002")).read_bytes() == WHOLE_PNG
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=IsADirectoryError,
-    reason="captures.available/prune match DIRECTORY entries by name, and "
-    "contained(missing_ok=True) skips the is_file check, so a directory named "
-    "like a capture is unlinked mid-prune: IsADirectoryError after earlier "
-    "files are already gone",
-)
 def test_a_directory_named_like_a_capture_is_not_a_capture(tmp_path):
     """`prune` promises "VALIDATED IN FULL BEFORE ANYTHING IS UNLINKED ... a
     refusal costs nothing". A directory passes the validation and fails the
@@ -278,14 +256,6 @@ def test_a_directory_named_like_a_capture_is_not_a_capture(tmp_path):
     assert captures.available(save, MOD) == [_capture_name("003")]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="Session.shot numbers captures with {index:03d}, which is four "
-    "digits from 1000 on, while capture_pattern requires exactly \\d{3}; the "
-    "1000th capture in a save directory and every one after it is invisible "
-    "to captures/read_capture/prune_captures",
-)
 def test_the_thousandth_capture_is_still_a_capture(tmp_path, monkeypatch):
     """`shot` numbers from the highest index ON DISK, and `prune_captures`
     keeps the newest - so a directory pruned to its last few still numbers
