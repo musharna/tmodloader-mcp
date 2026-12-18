@@ -44,6 +44,22 @@ from tmodloader_mcp import server as server_mod
 from tmodloader_mcp import session as session_mod
 from tmodloader_mcp.config import Config
 
+
+class Reproduced(AssertionError):
+    """Raised ONLY by the check that reproduces a recorded bug.
+
+    The strict xfails name it as `raises=`, so an ordinary assertion in the
+    same test - a command line, a pid, a control - that breaks is a real
+    failure, not one more sighting of the known bug.
+    """
+
+
+def _no_resource_warning(seen: list[str]) -> None:
+    leaked = [w for w in seen if w.startswith("ResourceWarning")]
+    if leaked:
+        raise Reproduced(f"spawned children were dropped while running: {leaked}")
+
+
 SRC = Path(session_mod.__file__).resolve().parent
 
 #: Every module in the package. Written out rather than globbed so a module
@@ -221,7 +237,12 @@ def test_every_module_compiles_from_source_with_no_warning():
             compiled.append(name)
 
         # compile() reports a SyntaxWarning promoted to an error as SyntaxError.
-        with pytest.raises(SyntaxError, match=r"invalid escape sequence '\\d'"):
+        # 3.12 and 3.13 word it "invalid escape sequence '\d'"; 3.14 says
+        # '"\d" is an invalid escape sequence'.
+        with pytest.raises(
+            SyntaxError,
+            match=r"""invalid escape sequence '\\d'|"\\d" is an invalid escape sequence""",
+        ):
             compile('pattern = "\\d+"\n', "<control>", "exec")
 
     assert compiled == list(MODULES)
@@ -395,6 +416,7 @@ def _spawned(pid_dir: Path, expected: int) -> dict[int, str]:
 
 @pytest.mark.xfail(
     strict=True,
+    raises=Reproduced,
     reason=(
         "session.launch drops both Popen objects while the game runs: a "
         "ResourceWarning per spawn, and under -W error the child is never "
@@ -442,11 +464,12 @@ def test_launch_keeps_hold_of_the_processes_it_spawns(tmp_path, monkeypatch):
             "-noupnp -lang en-US"
         ),
     ]
-    assert [w for w in seen if w.startswith("ResourceWarning")] == []
+    _no_resource_warning(seen)
 
 
 @pytest.mark.xfail(
     strict=True,
+    raises=Reproduced,
     reason=(
         "session.join drops its Popen while the client runs: a ResourceWarning, "
         "and under -W error the child is never queued for reaping"
@@ -482,7 +505,7 @@ def test_join_keeps_hold_of_the_client_it_spawns(tmp_path, monkeypatch):
     assert list(children.values()) == [
         "tModLoader.dll -join 127.0.0.1 -port 7810 -player tst2"
     ]
-    assert [w for w in seen if w.startswith("ResourceWarning")] == []
+    _no_resource_warning(seen)
 
 
 # ---- bugs: text decoded with the locale codec, strictly --------------------
@@ -490,6 +513,7 @@ def test_join_keeps_hold_of_the_client_it_spawns(tmp_path, monkeypatch):
 
 @pytest.mark.xfail(
     strict=True,
+    raises=UnicodeDecodeError,
     reason=(
         "session._pid_table decodes PowerShell output strictly in the locale "
         "codec: one OEM-code-page byte raises UnicodeDecodeError instead of "
@@ -520,13 +544,6 @@ def test_a_pid_query_with_undecodable_output_reads_as_a_broken_query(tmp_path):
     assert session_mod._pid_table(cfg) is None
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "build.build decodes the build's output strictly in the locale codec: "
-        "one non-UTF-8 byte raises UnicodeDecodeError instead of a BuildResult"
-    ),
-)
 def test_a_build_whose_output_is_not_utf8_still_reports_its_counts(tmp_path):
     """`build` (build.py:118) runs tModLoader's Windows dotnet with
     `text=True` and no `encoding`/`errors`. It catches only TimeoutExpired, so
@@ -561,26 +578,19 @@ _API_SEARCH_PROBE = """\
 import json, sys
 from tmodloader_mcp import server
 try:
-    out = server.api_search(sys.argv[1])
+    out = server.api_search(json.loads(sys.argv[1]))
     print(json.dumps({"ok": [m["path"] for m in out["matches"]]}))
 except Exception as exc:
     print(json.dumps({"error": type(exc).__name__ + ": " + str(exc)}))
 """
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "server.api_search reads the UTF-8 index in the locale codec, so a "
-        "non-UTF-8 locale fails or garbles any non-ASCII line"
-    ),
-)
 def test_api_search_reads_the_index_in_the_encoding_it_was_written_in(
     tmp_path, monkeypatch
 ):
     """The indexer (tools/ApiIndex, `File.WriteAllText`) writes UTF-8.
-    `api_search` (server.py:1461) reads it with a bare `read_text()`, which is
-    the locale's codec and the EncodingWarning this audit is about. `logs.read`
+    `api_search` read it with a bare `read_text()`, which is the locale's codec
+    and the EncodingWarning this audit is about (fixed on master; this pins it). `logs.read`
     already names the rule this breaks: "the default is the locale's, and a log
     read differently on two machines is a diff nobody can explain".
 
@@ -600,8 +610,11 @@ def test_api_search_reads_the_index_in_the_encoding_it_was_written_in(
     def search(query: str) -> dict:
         env = {**os.environ, "LC_ALL": "C", "PYTHONUTF8": "0"}
         env.pop("LANG", None)
+        # The query travels as ASCII JSON: under this locale a non-ASCII
+        # argv is decoded with surrogateescape, which would change the QUERY
+        # and make the search miss for a reason that is not the index.
         done = subprocess.run(
-            [sys.executable, "-X", "utf8=0", str(probe), query],
+            [sys.executable, "-X", "utf8=0", str(probe), json.dumps(query)],
             capture_output=True,
             text=True,
             encoding="utf-8",
