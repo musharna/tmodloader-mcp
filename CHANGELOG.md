@@ -21,6 +21,15 @@ keeping, not because they broke a released API.
 
 ### Fixed
 
+- **A failed build now says what failed.** `build_mod` and `restart`'s
+  refusal used to report `build failed: N error(s), M warning(s)` and nothing
+  else. A compile failure now carries the compiler's diagnostic lines (the
+  first 20, then a count of the rest). A build that never reached the
+  compiler no longer reads as `0 error(s)`: it says the compiler never
+  reported and quotes the end of tModLoader's output. A build killed by a
+  signal after the compile line but before packaging is no longer reported
+  as built. The build's `dotnet.exe` no longer inherits the server's stdin,
+  so it cannot read JSON-RPC requests meant for the server.
 - **A character name holding an unpaired surrogate no longer crashes the
   tools that take a player name.** JSON such as `"\ud800"` decodes to a
   string UTF-8 cannot encode, and computing the player's file token raised
