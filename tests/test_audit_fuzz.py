@@ -146,7 +146,16 @@ def _value_and_expectation(rng: random.Random, key: str):
         spelled = "".join(c.upper() if rng.random() < 0.5 else c for c in word)
         return spelled, word == "true"
     if shape == 4:
-        marker = rng.choice(sorted(diag._ABSENT))
+        # MOD_CONTRACT.md's spellings, not diag's own table: `NONE` and any
+        # `N/A (<why>)`, including a reason this mod has never written.
+        marker = rng.choice(
+            [
+                "NONE",
+                "N/A (never sent to clients)",
+                "N/A (no local player)",
+                "N/A (not loaded)",
+            ]
+        )
         return marker, None
     if shape == 5:
         text = _word(rng, 1, 12, "abc xyz=:/\\")
