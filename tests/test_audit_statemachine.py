@@ -340,6 +340,35 @@ def test_a_join_does_not_return_on_the_heartbeat_an_earlier_join_left(
         session_mod.join(cfg, session, "tst2", timeout=0.3)
 
 
+def test_a_join_clears_only_the_joining_players_own_files(monkeypatch, tmp_path):
+    """running -> join tst2. The join clears tst2's leftovers, and nothing
+    else: `<mod>-commands.txt` carries no token, so it is the list every
+    client already in the session was dispatched against. Deleting it made
+    `ask` refuse the running client as "no responder" until the new client
+    rewrote it - an absence manufactured by an unrelated call."""
+    cfg, session, windows = _joinable(monkeypatch, tmp_path, spawns=[{6100}, {6200}])
+    commands = cfg.artifact(cfg.artifacts.commands, server=False)
+    commands.write_text("diag\tnoarg\tstate\n", encoding="utf-8")
+    session_heartbeat = _heartbeat_of(cfg, session.player)
+    _ready_heartbeat(session_heartbeat)
+    leftover = _heartbeat_of(cfg, "tst2")
+    _ready_heartbeat(leftover)
+
+    with pytest.raises(session_mod.SessionError, match="world-ready heartbeat"):
+        session_mod.join(cfg, session, "tst2", timeout=0.3)
+
+    # POSITIVE CONTROL: the joining player's own leftover IS cleared.
+    assert not leftover.exists()
+    # ...and nothing the running session is using is.
+    assert commands.read_text(encoding="utf-8") == "diag\tnoarg\tstate\n"
+    assert session_heartbeat.exists()
+
+    windows.on_spawn = _client_writes_its_heartbeat(cfg)
+    session_mod.join(cfg, session, "tst2", timeout=5.0)
+    assert session.joined == ["tst2"]
+    assert commands.exists()
+
+
 @pytest.mark.xfail(
     strict=True,
     reason=(

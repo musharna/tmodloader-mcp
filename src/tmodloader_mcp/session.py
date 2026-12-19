@@ -23,7 +23,7 @@ import re
 import subprocess
 import time
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -2179,16 +2179,27 @@ def _clear_stale_artifacts(
 def _clear_addressed_artifacts(
     cfg: Config, names: Artifacts, *, on_server: bool
 ) -> None:
-    """Delete one addressee's own leftover answers - never the shared three.
+    """Delete one addressee's own leftover answers: the names carrying its token.
 
     The per-player (or per-port) half of `_clear_stale_artifacts`, apart so
     `join` can clear exactly its joining player's names and nothing a running
-    session is still using. The trigger, capture lock and stamp carry no token
-    today; they are skipped by name rather than by trusting that.
+    session is still using.
+
+    "OWN" MEANS SPELLED WITH THIS TOKEN, decided by comparing against the same
+    names with no token, not by a list of exceptions. A list of the shared
+    three left out the fourth untokened name, `<mod>-commands.txt`: `join`
+    deleted the command list the client ALREADY in the session had written,
+    and `ask` refused that live client as "no responder". A name that does not
+    carry the token is everyone's on this side, whatever it is called.
+
+    The trigger, capture lock and stamp are ALSO skipped by name: they are
+    shared with other sessions rather than with a previous run of this one, so
+    one of them acquiring a token some day must not make it deletable here.
     """
+    unaddressed = set(replace(names, token=None).all)
     shared = (names.trigger, names.capture_lock, names.capture_stamp)
     for name in names.all:
-        if name in shared:
+        if name in unaddressed or name in shared:
             continue
         cfg.artifact(name, server=on_server).unlink(missing_ok=True)
 
