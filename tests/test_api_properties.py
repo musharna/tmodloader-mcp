@@ -360,6 +360,39 @@ def test_a_missing_indexer_is_refused_by_name(install, monkeypatch):
     assert calls == ["building the API indexer", "indexing the API"]
 
 
+def test_an_installed_package_builds_the_indexer_it_ships(install, monkeypatch):
+    """An installed wheel carries the indexer inside the package, and there is
+    no tools/ApiIndex above it. Looking only there made every installed
+    api_search refuse with "the indexer is missing"."""
+    cfg, checkout_tool = install
+    package = Path(api.__file__).parent
+    monkeypatch.setattr(api, "_dotnet", lambda: "/fake/dotnet")
+    built = []
+
+    def records(command, *, timeout, what):
+        if what == "building the API indexer":
+            built.append(command[2])
+        else:
+            Path(command[-1]).write_text("Terraria.Main\ttype\tclass\n")
+
+    monkeypatch.setattr(api, "_run", records)
+
+    # POSITIVE CONTROL: a checkout builds the project at tools/ApiIndex.
+    checkout_tool.mkdir(parents=True)
+    (checkout_tool / "ApiIndex.csproj").write_text("<Project/>")
+    api.ensure_index(cfg)
+    assert built == [str(checkout_tool)]
+
+    # The installed layout: the project shipped beside api.py is the one built.
+    shipped = package / "ApiIndex"
+    shipped.mkdir()
+    (shipped / "ApiIndex.csproj").write_text("<Project/>")
+    api.index_path_for(cfg).unlink()
+    built.clear()
+    api.ensure_index(cfg)
+    assert built == [str(shipped)]
+
+
 def test_an_already_built_indexer_is_not_rebuilt(install, monkeypatch):
     cfg, tool = install
     (tool / "bin" / "Debug" / "net8.0").mkdir(parents=True)

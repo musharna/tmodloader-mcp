@@ -40,6 +40,16 @@ build-backend = "hatchling.build"
 [tool.hatch.build.targets.wheel]
 packages = ["src/tmodloader_mcp"]
 
+[tool.hatch.build.targets.wheel.force-include]
+# api_search builds its indexer from these two files. `packages` ships the
+# Python package only, so without them an installed api_search reported "the
+# indexer is missing" - a refusal installing the .NET SDK it asks for could not
+# fix. Named file by file, not the directory: force-include ignores .gitignore,
+# and a local `dotnet build` leaves bin/ and obj/ beside them. `api._indexer`
+# finds them here in an install, at tools/ApiIndex in a checkout.
+"tools/ApiIndex/ApiIndex.csproj" = "tmodloader_mcp/ApiIndex/ApiIndex.csproj"
+"tools/ApiIndex/Program.cs" = "tmodloader_mcp/ApiIndex/Program.cs"
+
 [tool.hatch.build.targets.sdist]
 # hatchling's `packages` covers the WHEEL ONLY, so the sdist needs its own
 # allow-list or it ships the whole working tree.
@@ -60,6 +70,10 @@ include = [
     # sdist until it is named here, which is the right default for a
     # directory that mixes contract with diary.
     "docs/MOD_CONTRACT.md",
+    # The wheel's force-include reads these, so a wheel built FROM the sdist
+    # (what `uv build` does by default) fails without them.
+    "tools/ApiIndex/ApiIndex.csproj",
+    "tools/ApiIndex/Program.cs",
     "README.md",
     "CHANGELOG.md",
     "LICENSE",

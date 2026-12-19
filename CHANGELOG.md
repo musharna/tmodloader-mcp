@@ -21,6 +21,14 @@ keeping, not because they broke a released API.
 
 ### Fixed
 
+- **`api_search` from an installed package can find its indexer.** The wheel
+  shipped the Python package only, and the indexer was looked up at
+  `tools/ApiIndex` above it, a path only a source checkout has. So every
+  `uv tool install` / `pip install` / `uvx` user got "the indexer is missing",
+  even with the .NET SDK installed. The wheel (and the sdist it is built from)
+  now carries the indexer's project inside the package, and `api_search` builds
+  it from there. As in a checkout, the first build writes `bin/` and `obj/`
+  next to it.
 - **A character name holding an unpaired surrogate no longer crashes the
   tools that take a player name.** JSON such as `"\ud800"` decodes to a
   string UTF-8 cannot encode, and computing the player's file token raised

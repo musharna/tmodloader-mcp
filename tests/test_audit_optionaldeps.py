@@ -438,12 +438,6 @@ _PROBE = textwrap.dedent(
 )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=Reproduced,
-    reason="the wheel ships src/tmodloader_mcp only, so an installed "
-    "api_search cannot find tools/ApiIndex even with a .NET SDK present",
-)
 def test_api_search_from_the_installed_wheel_can_find_its_indexer(tmp_path):
     """Build the real wheel, install it into a real venv, and ask
     `ensure_index` from there with no SDK reachable.
