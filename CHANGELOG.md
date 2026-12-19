@@ -21,6 +21,11 @@ keeping, not because they broke a released API.
 
 ### Fixed
 
+- **Every `N/A (<why>)` a mod writes now reads as null, as
+  `docs/MOD_CONTRACT.md` promises.** `diag` recognised only the two reasons
+  this mod happens to write, so a dump line such as `x: N/A (not loaded)` came
+  back as that string — truthy, and readable as a real value. `NONE` and a
+  bare `N/A` are unchanged.
 - **A character name holding an unpaired surrogate no longer crashes the
   tools that take a player name.** JSON such as `"\ud800"` decodes to a
   string UTF-8 cannot encode, and computing the player's file token raised

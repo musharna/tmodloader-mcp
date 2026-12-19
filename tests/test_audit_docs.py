@@ -1160,14 +1160,6 @@ def test_the_state_dump_example_parses_as_described():
     assert diag_mod.parse("x: NONE\ny: 0") == {"x": None, "y": 0}
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "MOD_CONTRACT.md:400 says `N/A (...)` means nothing-to-report and "
-        "becomes null; diag._ABSENT accepts only two exact N/A texts, so a "
-        "mod writing e.g. `N/A (not loaded)` gets that string back as data"
-    ),
-)
 def test_any_n_a_spelling_the_contract_allows_becomes_null():
     # Positive control: the two spellings the parser knows do become null.
     assert diag_mod.parse("a: N/A (never sent to clients)") == {"a": None}
