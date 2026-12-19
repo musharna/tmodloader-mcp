@@ -21,6 +21,15 @@ keeping, not because they broke a released API.
 
 ### Fixed
 
+- **A save directory that supports exclusive links is no longer pinned as
+  unusable by two overlapping first checks.** The claim probe named its files
+  by process id, so a prompt and a tool checking the config at once deleted
+  each other's probe, and the false "cannot support an exclusive claim"
+  verdict was cached for the rest of the process. Probe files are now named
+  per call.
+- **A WSL path given as `TMODLOADER_MOD_SOURCE_WIN` is reported.** For a mod
+  source outside `/mnt/<drive>`, `check` accepted any value, so a WSL path
+  passed and `build` handed it to Windows tModLoader, which cannot resolve it.
 - **A character name holding an unpaired surrogate no longer crashes the
   tools that take a player name.** JSON such as `"\ud800"` decodes to a
   string UTF-8 cannot encode, and computing the player's file token raised

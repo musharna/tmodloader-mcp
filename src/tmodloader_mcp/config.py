@@ -28,6 +28,7 @@ import ntpath
 import os
 import posixpath
 import re
+import uuid
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -348,8 +349,15 @@ def _claim_support(save_dir: str) -> str | None:
     failure for the rest of the process.
 
     Keyed by `str` rather than `Path` so the cache key is hashable and stable.
+
+    NAMED PER CALL, not per process. `lru_cache` does not serialise a cold
+    miss, and the prompts call `check` unlocked from worker threads, so two
+    probes of one directory can overlap. Under a pid-only name they shared
+    both files: one's cleanup deleted the other's source (ENOENT on the link)
+    or its target (the second link then landed on an empty name), and the
+    false verdict that came back first was the one cached for good.
     """
-    stem = f".tmodloader-mcp-claimprobe-{os.getpid()}"
+    stem = f".tmodloader-mcp-claimprobe-{os.getpid()}-{uuid.uuid4().hex}"
     source = Path(save_dir) / stem
     target = Path(save_dir) / f"{stem}.claim"
     # The write is INSIDE the cleanup's scope, not before it. A full disk does
@@ -366,8 +374,8 @@ def _claim_support(save_dir: str) -> str | None:
             os.link(source, target)
         except FileExistsError:
             # The target already existed, which is the refusal being tested
-            # for - so linking works here. A leftover from a killed process,
-            # not a fault.
+            # for - so linking works here. Only a name collision gets here
+            # (the names are per call), and it is a refusal all the same.
             return None
         except OSError as refused:
             return _cannot_claim(save_dir, refused.strerror or str(refused))
@@ -552,6 +560,11 @@ def _windows_source_problems(cfg: Config) -> list[str]:
     variable, inherit the other. It cannot remove the case where BOTH are set to
     different places, because that is a caller saying two contradictory things
     on purpose. So that one is reported rather than assumed away.
+
+    A source outside `/mnt/<drive>` has no derived name to compare against, so
+    there the given name is checked for being a WINDOWS path at all: the WSL
+    path the reader already has is the natural wrong answer, and `build` would
+    hand it to a Windows process that cannot resolve it.
     """
     if cfg.mod_source_win is None:
         return [
@@ -564,7 +577,23 @@ def _windows_source_problems(cfg: Config) -> list[str]:
         ]
 
     derived = windows_path_for(cfg.mod_source)
-    if derived is None or _same_windows_path(derived, cfg.mod_source_win):
+    if derived is None:
+        # Rooted at `/` with no drive or `//server/share`: a WSL path.
+        if (
+            cfg.mod_source_win.startswith("/")
+            and not ntpath.splitdrive(cfg.mod_source_win)[0]
+        ):
+            return [
+                (
+                    f"TMODLOADER_MOD_SOURCE_WIN is {cfg.mod_source_win}, which "
+                    "is a WSL path, not a Windows one. tModLoader builds inside "
+                    "a Windows process and cannot resolve it: set it to what "
+                    f"Windows calls {cfg.mod_source}."
+                )
+            ]
+        return []
+
+    if _same_windows_path(derived, cfg.mod_source_win):
         return []
 
     return [

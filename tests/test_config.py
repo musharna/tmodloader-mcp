@@ -83,6 +83,33 @@ def test_an_explicit_windows_path_still_wins():
     assert cfg.mod_source_win == r"\\wsl.localhost\Ubuntu\home\somebody\MyMod"
 
 
+def test_a_windows_source_name_off_a_drive_is_a_windows_path_or_reported():
+    """With no `/mnt/<drive>` to derive from, the given Windows name is still
+    checked for BEING one: a `/`-rooted WSL path is refused, while a drive
+    path and a UNC share - in either separator - pass. The forward-slash UNC
+    is the case a bare "starts with /" rule would wrongly refuse."""
+    source = "/home/somebody/MyMod"
+
+    def problems(win: str) -> list[str]:
+        cfg = config.load(
+            {"TMODLOADER_MOD_SOURCE": source, "TMODLOADER_MOD_SOURCE_WIN": win}
+        )
+        return config._windows_source_problems(cfg)
+
+    # Positive controls: three Windows spellings, all accepted.
+    assert problems(r"C:\Mods\MyMod") == []
+    assert problems(r"\\wsl.localhost\Ubuntu\home\somebody\MyMod") == []
+    assert problems("//wsl.localhost/Ubuntu/home/somebody/MyMod") == []
+
+    assert problems(source) == [
+        (
+            f"TMODLOADER_MOD_SOURCE_WIN is {source}, which is a WSL path, not a "
+            "Windows one. tModLoader builds inside a Windows process and cannot "
+            f"resolve it: set it to what Windows calls {source}."
+        )
+    ]
+
+
 def test_a_windows_path_that_names_a_different_directory_is_reported(tmp_path):
     """Set both, disagreeing — the mismatch derivation cannot remove.
 
@@ -964,13 +991,16 @@ def test_an_unclaimable_save_dir_is_reported_by_check(tmp_path, monkeypatch):
     assert "Operation not permitted" in problems[0]
 
 
-def test_a_leftover_probe_from_a_killed_process_is_still_a_pass(tmp_path):
+def test_a_leftover_probe_from_a_killed_process_is_still_a_pass(tmp_path, monkeypatch):
     """A process killed mid-probe leaves `<stem>.claim` behind, and a later
-    process with the same pid finds it. Linking onto it is REFUSED, which is
-    the property under test, so that is a pass and not a fault - and the
-    leftover is cleaned up rather than kept forever."""
+    probe whose name collides with it finds it. Linking onto it is REFUSED,
+    which is the property under test, so that is a pass and not a fault - and
+    the leftover is cleaned up rather than kept forever. Probe names are per
+    call, so the collision is forced by fixing the per-call token."""
     config._claim_support.cache_clear()
-    stem = f".tmodloader-mcp-claimprobe-{os.getpid()}"
+    token = config.uuid.UUID(int=0)
+    monkeypatch.setattr(config.uuid, "uuid4", lambda: token)
+    stem = f".tmodloader-mcp-claimprobe-{os.getpid()}-{token.hex}"
     (tmp_path / f"{stem}.claim").write_text("left by a killed process")
     (tmp_path / "keep.wld").write_text("the user's world")
 

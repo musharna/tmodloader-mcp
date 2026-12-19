@@ -571,14 +571,6 @@ def test_forward_slashes_in_the_windows_source_name_the_same_directory(tmp_path)
     ]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "check() accepts a WSL path as TMODLOADER_MOD_SOURCE_WIN when the source "
-        "is outside /mnt/<drive>, and build hands it to Windows tModLoader"
-    ),
-)
 def test_a_wsl_path_given_as_the_windows_source_is_reported(tmp_path):
     """BUG: `config._windows_source_problems` (`derived is None` early return).
 
