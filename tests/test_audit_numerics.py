@@ -380,14 +380,6 @@ def test_api_search_is_not_truncated_when_every_match_fit(tmp_path, monkeypatch)
 # ---- server address range ---------------------------------------------------
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "triggers.server_address spells any int as an address; the mod's "
-        "DevArtifacts.ServerAddress gives no address outside 1-65535, so the "
-        "two sides disagree and every targeted server request goes unanswered"
-    ),
-)
 @pytest.mark.parametrize("port", [0, -1, 65536, 70000])
 def test_a_port_the_mod_cannot_address_has_no_address_here_either(port):
     """The docstring's whole argument for `server_address` is that both sides
