@@ -807,13 +807,6 @@ def test_a_snapshot_interrupted_mid_copy_leaves_the_previous_one_whole(
     assert sorted(p.name for p in saves.snapshot_root(cfg).iterdir()) == ["pre-test"]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "take() rolls the old snapshot back only on OSError, so an interrupt "
-        "between moving it aside and swapping the new one in loses the label"
-    ),
-)
 def test_a_retake_interrupted_at_the_swap_keeps_the_old_snapshot(tmp_path, monkeypatch):
     """saves.py:348-357. The old snapshot is renamed to `.<label>.replaced`,
     then the staging directory is renamed into place, and the put-back is in

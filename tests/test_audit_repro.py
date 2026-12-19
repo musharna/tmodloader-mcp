@@ -283,14 +283,6 @@ def test_snapshots_with_distinct_stamps_list_identically_in_any_order(
     assert reverse == ["gamma", "beta", "alpha"]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "saves.listing sorts by `taken` alone, so snapshots stamped in one "
-        "clock tick list (and are named in restore's refusal) in directory order"
-    ),
-)
 def test_snapshots_with_equal_stamps_list_identically_in_any_order(
     tmp_path, monkeypatch
 ):
