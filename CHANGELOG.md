@@ -21,6 +21,12 @@ keeping, not because they broke a released API.
 
 ### Fixed
 
+- **A port outside 1-65535 no longer gets a server address the mod cannot
+  have.** `server_address(0)` spelled `port0` (and `70000`, `port70000`),
+  while the mod's `DevArtifacts.ServerAddress` gives no address for such a
+  port, so requests were addressed to a name the server ignores and the
+  wait watched answer files it never writes. Both sides now give None
+  outside 1-65535.
 - **A character name holding an unpaired surrogate no longer crashes the
   tools that take a player name.** JSON such as `"\ud800"` decodes to a
   string UTF-8 cannot encode, and computing the player's file token raised
