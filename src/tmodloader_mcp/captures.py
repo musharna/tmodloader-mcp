@@ -67,10 +67,23 @@ def capture_pattern(mod_name: str) -> re.Pattern[str]:
     invisible. ASCII because `\\d` in a str pattern is any Unicode decimal
     digit, and Arabic-Indic `U+0661..U+0663` is not a number `shot` can
     write.
+
+    A DROP BOX IS NEVER A CAPTURE, and the grammar alone does not keep them
+    apart. The drop box is `<prefix>-shot-<token>.png`, the mod's in-flight
+    file, and a token may hold dashes and digits and ends in four hex of
+    digest. So `agent-cafe-034-dfbe` is a whole token AND token `agent-cafe`,
+    index `034`, region `dfbe` - whenever the digest happens to be all letters,
+    the region's `[a-z]+` cannot tell it from a region. Listed, that drop box
+    was a capture `prune` would delete mid-shot. The lookahead refuses every
+    name that parses as a drop box, with the same shared token grammar, so the
+    two families are disjoint by construction. It costs no capture `shot` can
+    keep from a conforming mod: the only names it removes end in a region of
+    four letters a-f, and no region in the contract is one.
     """
+    prefix = re.escape(artifacts_for(mod_name).prefix)
     return re.compile(
-        rf"\A{re.escape(artifacts_for(mod_name).prefix)}"
-        rf"-shot-{PLAYER_TOKEN_GRAMMAR}-[0-9]{{3,}}-[a-z]+\.png\Z"
+        rf"\A(?!{prefix}-shot-{PLAYER_TOKEN_GRAMMAR}\.png\Z)"
+        rf"{prefix}-shot-{PLAYER_TOKEN_GRAMMAR}-[0-9]{{3,}}-[a-z]+\.png\Z"
     )
 
 

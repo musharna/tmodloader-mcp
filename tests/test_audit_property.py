@@ -362,11 +362,6 @@ def test_the_thousandth_capture_is_still_a_capture(tmp_path, monkeypatch):
     assert second.name in captures.available(cfg.save_dir, MOD)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="capture_pattern matches the drop box of a player named like "
-    "'Agent cafe 034', so captures lists and prune deletes an in-flight shot",
-)
 def test_a_drop_box_is_never_listed_as_a_capture(tmp_path):
     save = tmp_path / "save"
     save.mkdir()
