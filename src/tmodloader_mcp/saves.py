@@ -43,11 +43,15 @@ one world, and a snapshot nobody can afford to take is a snapshot nobody takes.
 from __future__ import annotations
 
 import contextlib
+import fcntl
 import filecmp
 import json
+import math
+import os
 import re
 import shutil
 import time
+import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -285,6 +289,61 @@ def _default_pids(cfg: Config) -> set[int]:
     return _tml_pids(cfg)
 
 
+def _lock(fd: int) -> bool:
+    """Take `fd`'s exclusive lock, or False if another holder has it.
+
+    flock, not a marker file: the kernel drops it when its holder dies, so a
+    leftover from a killed writer reads as free with nothing to clean up, and
+    it is held per open file, so two threads of one server (or one call made
+    from inside another) exclude each other as two processes do. Taken on a
+    DIRECTORY here, which every Linux filesystem locks in the kernel itself.
+    """
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return False
+    return True
+
+
+def _claim_staging(staging: Path, label: str) -> int:
+    """Own `staging` for one take of `label`, emptied, and return the fd that
+    holds it. Released by closing the fd.
+
+    ONE TAKE OF A LABEL AT A TIME. Every take of a label stages under this one
+    name, so a second take that cleared it while the first was between files
+    removed the first's copies, and the first then published a manifest
+    listing files its snapshot did not hold - the mismatched pair the staging
+    exists to prevent. The name stays fixed so that a killed take's leftover
+    is found and replaced by the next take; the lock is what tells that
+    leftover from a take still running.
+    """
+    staging.mkdir(parents=True, exist_ok=True)
+    fd = os.open(staging, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        # Still this name once locked: a take finishing in between renames
+        # its staging into place, and the lock would then be on its snapshot.
+        # A take failing in between removes it, which is the same answer.
+        try:
+            still = _lock(fd) and os.path.samestat(os.fstat(fd), os.stat(staging))
+        except FileNotFoundError:
+            still = False
+        if not still:
+            raise SaveError(
+                f"another take of {label!r} is in progress, so this one was "
+                "refused rather than mixed into it. Take it again once that "
+                "one has finished."
+            )
+        for leftover in staging.iterdir():
+            if leftover.is_dir() and not leftover.is_symlink():
+                shutil.rmtree(leftover)
+            else:
+                leftover.unlink()
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
+
+
 def take(
     cfg: Config,
     label: str,
@@ -310,10 +369,12 @@ def take(
     copied: list[str] = []
     size = 0
     try:
-        # Inside the `try`: an unwritable or misplaced snapshot root is a
-        # failure to take the snapshot like any other, not a bare OSError.
-        shutil.rmtree(staging, ignore_errors=True)
-        staging.mkdir(parents=True, exist_ok=True)
+        # An unwritable or misplaced snapshot root is a failure to take the
+        # snapshot like any other, not a bare OSError.
+        held = _claim_staging(staging, label)
+    except OSError as failed:
+        raise SaveError(f"could not take the snapshot {label!r}: {failed}") from failed
+    try:
         for source, name in _sources(cfg, world):
             if not source.is_file():
                 continue
@@ -348,27 +409,42 @@ def take(
         # `pre-test` again" ended with no `pre-test` at all. A rename is one
         # directory entry either way; the aside copy is restored on failure
         # and only deleted once the swap has actually happened.
+        #
+        # PUT BACK ON ANY EXCEPTION, not only OSError: an interrupt landing on
+        # the swap skipped the put-back, leaving the old snapshot hidden under
+        # its dotted name - unlisted, unrestorable, and deleted first thing by
+        # the next take of the label.
+        #
+        # DECIDED FROM THE DISK, not from a flag set after the rename: an
+        # interrupt between the rename returning and the flag's store skipped
+        # the put-back with the old snapshot already aside. That is exact only
+        # if nothing else can be at `aside`, so a leftover there (a killed
+        # take's) is removed STRICTLY first - a failure refuses the take with
+        # nothing moved, rather than leaving a stale copy to be put back.
         aside = snapshot_root(cfg) / f".{label}.replaced"
-        shutil.rmtree(aside, ignore_errors=True)
-        had_previous = into.is_dir()
-        if had_previous:
-            into.replace(aside)
-
+        with contextlib.suppress(FileNotFoundError):
+            shutil.rmtree(aside)
         try:
+            if into.is_dir():
+                into.replace(aside)
             staging.replace(into)
-        except OSError:
-            if had_previous:
+        except BaseException:
+            if aside.is_dir() and not into.exists():
                 with contextlib.suppress(OSError):
                     aside.replace(into)
             raise
 
         shutil.rmtree(aside, ignore_errors=True)
-    except SaveError:
+    except BaseException as failed:
+        # Removed while still held, so no other take's staging is touched.
         shutil.rmtree(staging, ignore_errors=True)
+        if isinstance(failed, OSError):
+            raise SaveError(
+                f"could not take the snapshot {label!r}: {failed}"
+            ) from failed
         raise
-    except OSError as failed:
-        shutil.rmtree(staging, ignore_errors=True)
-        raise SaveError(f"could not take the snapshot {label!r}: {failed}") from failed
+    finally:
+        os.close(held)
 
     return Snapshot(label=label, taken=taken, files=tuple(copied), size=size)
 
@@ -408,6 +484,11 @@ def read(cfg: Config, label: str) -> Snapshot | None:
             files=tuple(str(name) for name in held["files"]),
             size=int(held["size"]),
         )
+        # `take` writes a clock reading. NaN (`NaN` or "nan" in the JSON)
+        # compares false with everything, so one such manifest stopped
+        # `listing` from ordering the snapshots around it.
+        if not math.isfinite(found.taken):
+            raise ValueError(f"taken is {found.taken}")
     except (OSError, ValueError, KeyError, TypeError, OverflowError, RecursionError):
         # A manifest that cannot be read means a snapshot that cannot be
         # trusted. Reported as absent rather than as an empty one, so a
@@ -441,7 +522,10 @@ def listing(cfg: Config) -> tuple[Snapshot, ...]:
             if found is not None:
                 held.append(found)
 
-    return tuple(sorted(held, key=lambda s: s.taken, reverse=True))
+    # Ties broken by label: two takes can land in one clock tick, and the
+    # order (which `restore`'s refusal also names) must not be whatever order
+    # the directory happens to enumerate in.
+    return tuple(sorted(held, key=lambda s: (-s.taken, s.label)))
 
 
 def restore_state(cfg: Config) -> dict | None:
@@ -495,14 +579,35 @@ def _record_restore(
     cfg: Config, state: str, label: str, undo: str | None, world: str
 ) -> None:
     root = snapshot_root(cfg)
-    staging = root / f".{RESTORE_STATE}.partial"
     # `world` is recorded rather than looked up later from `label`: a label
     # can be retaken under another world while this record still names it.
     record = {"state": state, "from": label, "undo": undo, "world": world}
     try:
         root.mkdir(parents=True, exist_ok=True)
-        staging.write_text(json.dumps(record, indent=2) + "\n")
-        staging.replace(root / RESTORE_STATE)
+        held = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            # ONE STAGING FILE PER WRITE IN FLIGHT. Every write staged under
+            # one name, so a restore recording itself while another did lost
+            # its staging file to the other's rename, and refused after it
+            # had already re-taken the undo. The fixed name goes to whoever
+            # holds the root's lock - so a killed writer's leftover is
+            # overwritten and renamed away by the next - and a write that
+            # overlaps it stages under a name of its own.
+            if _lock(held):
+                staging = root / f".{RESTORE_STATE}.partial"
+            else:
+                staging = root / f".{RESTORE_STATE}.{uuid.uuid4().hex[:12]}.partial"
+            try:
+                staging.write_text(json.dumps(record, indent=2) + "\n")
+                staging.replace(root / RESTORE_STATE)
+            except BaseException:
+                # Only ever this write's own staging file: a directory in
+                # the way is not one, and is left for whoever put it there.
+                with contextlib.suppress(OSError):
+                    staging.unlink()
+                raise
+        finally:
+            os.close(held)
     except OSError as failed:
         raise SaveError(
             f"could not record the restore of {label!r} as {state} ({failed})."

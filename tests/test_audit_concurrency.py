@@ -17,6 +17,8 @@ fix makes it XPASS and fails the suite until the marker is removed.
 from __future__ import annotations
 
 import os
+import subprocess
+import sys
 import threading
 from pathlib import Path
 from types import SimpleNamespace
@@ -93,16 +95,6 @@ def _control(observed, expected, what: str) -> None:
 # ---- saves: two processes taking or restoring at once -----------------------
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "saves.take stages every take of a label under one fixed name "
-        "(.<label>.partial), so a second take of that label wipes the first's "
-        "staging mid-copy and the first publishes a snapshot whose manifest "
-        "lists a .wld it does not hold"
-    ),
-)
 def test_two_takes_of_one_label_never_publish_a_snapshot_missing_a_listed_file(
     tmp_path, monkeypatch
 ):
@@ -162,15 +154,97 @@ def test_two_takes_of_one_label_never_publish_a_snapshot_missing_a_listed_file(
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=saves.SaveError,
-    reason=(
-        "saves._record_restore stages the restore record under one fixed "
-        "name, so a restore whose record write overlaps another's loses its "
-        "staging file and refuses with 'could not record the restore'"
-    ),
+#: Holds an exclusive flock on argv[1] until its stdin closes or it is killed:
+#: a take in another process, at the point it owns its label's staging.
+_HOLDER = (
+    "import fcntl, os, sys\n"
+    "fd = os.open(sys.argv[1], os.O_RDONLY | os.O_DIRECTORY)\n"
+    "fcntl.flock(fd, fcntl.LOCK_EX)\n"
+    "print('held', flush=True)\n"
+    "sys.stdin.read()\n"
 )
+
+
+def test_a_take_another_process_holds_is_refused_until_that_process_dies(tmp_path):
+    """The re-entrant interleaving above runs inside one process; this is the
+    same exclusion between two real processes, and the property the fixed
+    staging name depends on: a holder that dies (SIGKILL, so nothing of its
+    own cleans up) frees the label for the next take with no marker to clear.
+    """
+    cfg = _save_cfg(tmp_path)
+    _write_save(cfg, "v1")
+    staging = saves.snapshot_root(cfg) / ".pre.partial"
+    staging.mkdir(parents=True)
+    (staging / "torn.wld").write_bytes(b"half")
+
+    holder = subprocess.Popen(
+        [sys.executable, "-c", _HOLDER, str(staging)],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        assert holder.stdout is not None
+        assert holder.stdout.readline() == "held\n"
+
+        with pytest.raises(
+            saves.SaveError, match="another take of 'pre' is in progress"
+        ):
+            saves.take(cfg, "pre", pids=_no_pids)
+        # Refused without touching the holder's staging or publishing anything.
+        assert sorted(p.name for p in staging.iterdir()) == ["torn.wld"]
+        assert saves.read(cfg, "pre") is None
+    finally:
+        holder.kill()
+        holder.wait(timeout=GUARD)
+
+    # POSITIVE CONTROL: with the holder dead, the leftover is reclaimed and the
+    # take is whole - none of the torn file, all four of the live ones.
+    held = saves.take(cfg, "pre", pids=_no_pids)
+    assert set(held.files) == FOUR
+    assert _files_in(saves.snapshot_root(cfg) / "pre") == FOUR
+    assert not staging.exists()
+
+
+@pytest.mark.parametrize("replaced", [True, False], ids=["reclaimed", "removed"])
+def test_a_take_whose_staging_moves_before_it_locks_leaves_it_alone(
+    tmp_path, monkeypatch, replaced
+):
+    """Between opening the staging directory and locking it, the take holding
+    it can finish (renaming it into place) and another can claim a fresh one
+    under the same name. The lock is then on a directory that is no longer the
+    staging, and emptying "the staging" would empty the other take's copy.
+    The moved-away case refuses the same way, not as an unexplained OSError.
+    """
+    cfg = _save_cfg(tmp_path)
+    _write_save(cfg, "v1")
+    root = saves.snapshot_root(cfg)
+    staging = root / ".pre.partial"
+    real_lock = saves._lock
+    calls = {"n": 0}
+
+    def moved_first(fd):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            staging.replace(root / "elsewhere")
+            if replaced:
+                staging.mkdir()
+                (staging / "theirs.wld").write_bytes(b"in flight")
+        return real_lock(fd)
+
+    monkeypatch.setattr(saves, "_lock", moved_first)
+    with pytest.raises(saves.SaveError, match="another take of 'pre' is in progress"):
+        saves.take(cfg, "pre", pids=_no_pids)
+    if calls["n"] != 1:
+        pytest.fail("the lock was never taken - the hook point moved")
+    if replaced:
+        assert (staging / "theirs.wld").read_bytes() == b"in flight"
+        # POSITIVE CONTROL: once that take is done with the name, this one runs.
+        staging.joinpath("theirs.wld").unlink()
+        staging.rmdir()
+    assert set(saves.take(cfg, "pre", pids=_no_pids).files) == FOUR
+
+
 def test_two_overlapping_restores_both_complete(tmp_path, monkeypatch):
     """Process A has written its "mixed" record to staging when process B runs
     a whole restore. B's staging write lands on A's name and B's replace

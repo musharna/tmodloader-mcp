@@ -425,13 +425,6 @@ _SAVES_CHILD = textwrap.dedent(
 )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "saves._record_restore leaves .restore-state.json.partial in the "
-        "snapshot root when writing or renaming it fails"
-    ),
-)
 def test_a_restore_record_that_cannot_be_written_leaves_no_staging_file(tmp_path):
     out = _in_child(
         _SAVES_CHILD
