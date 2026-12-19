@@ -131,16 +131,6 @@ def test_an_unusable_xdg_cache_home_falls_back_to_the_home_cache(
 # ---- the claim-probe cache ----------------------------------------------------
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "config._claim_support names its probe files by pid, not per call, so "
-        "two overlapping first probes in one process delete each other's "
-        "files and lru_cache keeps a false 'cannot claim' verdict for the "
-        "rest of the process"
-    ),
-)
 def test_two_overlapping_first_probes_do_not_cache_a_false_verdict(
     tmp_path, monkeypatch, cold_claim_cache
 ):
