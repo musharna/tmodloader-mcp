@@ -1386,7 +1386,11 @@ def test_captures_are_listed_read_and_pruned_by_name_only(install, tmp_path):
         (
             "error: something before the compiler\n",
             (False, 0, 0, False),
-            "build failed: 0 error(s), 0 warning(s)",
+            (
+                "the build stopped before the compiler reported, so nothing is "
+                "known about whether the code compiles. tModLoader said:\n"
+                "error: something before the compiler"
+            ),
         ),
     ],
     ids=["warnings", "errors", "game-open", "not-counts", "no-compiler-line"],
@@ -1416,7 +1420,9 @@ def test_a_timed_out_build_reports_its_own_words(tmp_path, monkeypatch):
         build_mod.subprocess,
         "run",
         lambda *a, **k: SimpleNamespace(
-            stdout="Compilation finished with 0 errors and 0 warnings\n", stderr=""
+            stdout="Compilation finished with 0 errors and 0 warnings\n",
+            stderr="",
+            returncode=0,
         ),
     )
     assert build_mod.build(_config(tmp_path)).summary == (

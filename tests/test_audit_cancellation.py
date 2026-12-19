@@ -271,13 +271,6 @@ def test_a_build_that_times_out_reports_the_timeout_and_leaves_no_child(tmp_path
     assert _gone(pid), f"the timed-out build (pid {pid}) is still running"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "build() reads success off the output alone, so a build killed by a "
-        "signal after the compile line but before packaging reports ok=True"
-    ),
-)
 def test_a_build_killed_before_packaging_is_not_reported_as_built(tmp_path):
     """`interpret` returns at the first `Compilation finished` line, and
     `build` never looks at how the process ended. tModLoader prints that line
