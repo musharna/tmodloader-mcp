@@ -1093,13 +1093,6 @@ def test_a_corrupt_newest_archive_is_a_log_error(tmp_path):
         logs.read(root, "client.log", previous=True)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=ValueError,
-    reason="inventory.mods catches JSONDecodeError but not the plain ValueError "
-    "json.loads raises for an integer over 4300 digits, so enabled.json leaks it "
-    "instead of InventoryError naming the file",
-)
 def test_an_enabled_json_with_a_huge_number_is_an_inventory_error(tmp_path):
     save = _mods_dir(tmp_path, '["Biomancy"]')
     assert inventory.mods(save) == [inventory.Mod("Biomancy", True, False)]
@@ -1109,12 +1102,6 @@ def test_an_enabled_json_with_a_huge_number_is_an_inventory_error(tmp_path):
         inventory.mods(save)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=RecursionError,
-    reason="inventory.mods lets json.loads' RecursionError on a deeply nested "
-    "enabled.json escape instead of raising InventoryError naming the file",
-)
 def test_a_deeply_nested_enabled_json_is_an_inventory_error(tmp_path):
     # Positive controls: a list is read, and malformed JSON is refused by name.
     assert inventory.mods(_mods_dir(tmp_path, '["A"]')) == [
@@ -1128,12 +1115,6 @@ def test_a_deeply_nested_enabled_json_is_an_inventory_error(tmp_path):
         inventory.mods(save)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="inventory.mods str()s every enabled.json entry, so null, 1.5 and "
-    "{...} are reported as enabled mods named 'None', '1.5' and \"{'a': 1}\"",
-)
 def test_enabled_json_entries_that_are_not_names_are_not_reported_as_mods(tmp_path):
     save = _mods_dir(tmp_path, '["Biomancy"]')
     assert [m.name for m in inventory.mods(save)] == ["Biomancy"]
