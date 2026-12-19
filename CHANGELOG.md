@@ -21,6 +21,12 @@ keeping, not because they broke a released API.
 
 ### Fixed
 
+- **`captures` no longer lists, and `prune_captures` no longer deletes, a
+  player's in-flight drop box.** A drop box is `<mod>-shot-<token>.png`, and
+  for a name like `Agent cafe 034`, whose slug ends in four hex and three
+  digits and whose digest is all letters, it also read as a capture with
+  index `034` and the digest as its region. The capture pattern now refuses
+  any name that is a drop box.
 - **A character name holding an unpaired surrogate no longer crashes the
   tools that take a player name.** JSON such as `"\ud800"` decodes to a
   string UTF-8 cannot encode, and computing the player's file token raised
