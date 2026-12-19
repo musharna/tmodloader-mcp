@@ -195,7 +195,17 @@ def test_a_watch_reports_only_matching_lines_and_resumes_like_a_read(tmp_path, s
     read = logs.read_since(tmp_path, "client.log", offset=0)
 
     assert got.polls == 1, seed
-    assert got.next_offset == read.next_offset, seed
+    if got.matched:
+        # Resumes just past the last line it REPORTED: everything before that
+        # was reported or did not match, and nothing after it matches.
+        head = log.read_bytes()[: got.next_offset].decode("utf-8", errors="replace")
+        assert logs.tail(head, contains=needle, lines=len(head) + 1) == got.lines
+        assert needle.casefold() in logs._split_lines(head)[-1].casefold(), seed
+        rest = logs.read_since(tmp_path, "client.log", offset=got.next_offset)
+        assert logs.tail(rest.text, contains=needle, lines=len(rest.text) + 1) == []
+        assert rest.next_offset == read.next_offset, seed
+    else:
+        assert got.next_offset == read.next_offset, seed
     assert got.fingerprint == read.fingerprint, seed
     assert got.lines == logs.tail(
         read.text, contains=needle, lines=len(read.text) + 1

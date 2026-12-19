@@ -33,7 +33,7 @@ import stat
 import time
 import zipfile
 import zlib
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 #: Where tModLoader keeps them, relative to the install.
@@ -83,6 +83,35 @@ def _missing(tml_dir: Path, name: str) -> LogMissing:
     )
 
 
+def _present(tml_dir: Path, name: str) -> Path:
+    """The live log called `name`, or the refusal saying why there is none.
+
+    ONE `stat` decides it, not `Path.is_file`: what `is_file` does with an
+    error other than "nothing there" depends on the Python - 3.12 and 3.13
+    re-raise it, 3.14 answers False - and a name longer than the filesystem
+    allows (ENAMETOOLONG) then escaped as a bare OSError the server reports as
+    a crash in the tool. Only "nothing there" is absent; any other failure is
+    named as the refusal it is. The same rule `captures.resolve` and
+    `heartbeat.read` follow.
+    """
+    target = directory(tml_dir) / name
+    try:
+        mode = target.stat().st_mode
+    except (FileNotFoundError, NotADirectoryError):
+        raise _missing(tml_dir, name) from None
+    except ValueError:
+        # An embedded NUL: a name no file can have.
+        raise _missing(tml_dir, name) from None
+    except OSError as exc:
+        raise LogError(
+            f"{name!r} cannot be looked up in {directory(tml_dir)}: "
+            f"{exc.strerror or exc}"
+        ) from exc
+    if not stat.S_ISREG(mode):
+        raise _missing(tml_dir, name)
+    return target
+
+
 def available(tml_dir: Path) -> list[str]:
     """Every log file present right now, sorted, names only.
 
@@ -123,7 +152,12 @@ def archives(tml_dir: Path) -> list[Path]:
         if stat.S_ISREG(status.st_mode):
             dated.append((status.st_mtime, candidate))
 
-    return [path for _, path in sorted(dated, key=lambda pair: pair[0])]
+    # The NAME breaks an mtime tie. Two runs rotated within the filesystem's
+    # timestamp resolution - or restored from a copy that kept one time - used
+    # to sort in whatever order the directory listed them, so "the run before
+    # this one" was the directory's choice, and `previous` could answer about
+    # a different run on the next call.
+    return [path for _, path in sorted(dated, key=lambda pair: (pair[0], pair[1].name))]
 
 
 def read(tml_dir: Path, name: str, *, previous: bool = False) -> str:
@@ -139,9 +173,7 @@ def read(tml_dir: Path, name: str, *, previous: bool = False) -> str:
     if previous:
         return _from_archive(tml_dir, name)
 
-    target = directory(tml_dir) / name
-    if not target.is_file():
-        raise _missing(tml_dir, name)
+    target = _present(tml_dir, name)
 
     # UTF-8 by name, matching `_from_archive`'s explicit decode: the default
     # is the locale's, and a log read differently on two machines is a diff
@@ -325,6 +357,11 @@ class Since:
     #: True when `limit` stopped the read short of the file's end. The caller
     #: resumes from `next_offset`; nothing was dropped.
     truncated: bool = False
+    #: The bytes `text` was decoded from: `next_offset - len(raw)` is where
+    #: they start. A resume point INSIDE the chunk - after one line rather
+    #: than after all of them - is a byte position, and a line decoded with
+    #: replacement characters no longer has its byte length.
+    raw: bytes = field(default=b"", repr=False)
 
 
 def read_since(
@@ -385,9 +422,7 @@ def read_since(
 
     _check_name(name)
 
-    target = directory(tml_dir) / name
-    if not target.is_file():
-        raise _missing(tml_dir, name)
+    target = _present(tml_dir, name)
 
     # The check can be stale by the open - see `read` - and the race is the
     # same absence, so it is reported as one.
@@ -429,7 +464,28 @@ def read_since(
         restarted=restarted,
         fingerprint=current,
         truncated=truncated,
+        raw=chunk,
     )
+
+
+def _lines_with_ends(raw: bytes) -> list[tuple[str, int]]:
+    """Each line of `raw` as `_split_lines` cuts it, with the byte position
+    just past its end.
+
+    Split on the BYTES, by the same three line ends: CR and LF are ASCII and
+    never part of a multi-byte sequence, so decoding each piece gives exactly
+    the lines `_split_lines` gives for the whole chunk decoded at once.
+    """
+    found: list[tuple[str, int]] = []
+    begin = 0
+    for end in re.finditer(rb"\r\n|\r|\n", raw):
+        found.append(
+            (raw[begin : end.start()].decode("utf-8", errors="replace"), end.end())
+        )
+        begin = end.end()
+    if begin < len(raw):
+        found.append((raw[begin:].decode("utf-8", errors="replace"), len(raw)))
+    return found
 
 
 @dataclass(frozen=True)
@@ -466,6 +522,7 @@ def watch_for(
     fingerprint: str | None = None,
     timeout: float = 60.0,
     poll: float = 1.0,
+    limit: int | None = None,
 ) -> Watched:
     """Block until a log line matches, or the budget runs out.
 
@@ -492,6 +549,19 @@ def watch_for(
     that is running perfectly.
 
     ONE BUDGET ACROSS EVERY POLL, the rule `_left_of` and `wait_until` follow.
+
+    `next_offset` ON A MATCH IS JUST PAST THE LAST LINE RETURNED, not the end
+    of what was read. A watch reads whatever the log holds, so the lines after
+    its match - the next step of a boot sequence, usually already on disk -
+    were read and not reported; resuming past them made a chained watch for
+    the next line time out on a line sitting in the file. Every line before
+    `next_offset` was either returned or did not match.
+
+    `limit` bounds the bytes one read takes, as it does for `read_since`, and
+    so the lines one answer can return. A read the limit cut short is caught
+    up at once rather than after `poll`: the rest of the backlog is already on
+    disk, and waiting for it would let a zero budget answer "not found" about
+    history it never looked at.
     """
     if not contains:
         raise ValueError(
@@ -519,24 +589,35 @@ def watch_for(
         # The fingerprint rides from poll to poll, which is what lets a
         # rotation DURING the wait be seen even when the new run outgrows the
         # old offset between two polls - the case the size check alone misses.
-        since = read_since(tml_dir, name, offset=offset, fingerprint=fingerprint)
+        since = read_since(
+            tml_dir, name, offset=offset, fingerprint=fingerprint, limit=limit
+        )
         restarted = restarted or since.restarted
         offset = since.next_offset
         fingerprint = since.fingerprint
 
-        found = tail(
-            since.text, contains=contains, lines=len(_split_lines(since.text)) or 1
-        )
+        # The filter `tail` applies, kept with each line's end so the resume
+        # point can stop after the last match instead of after the chunk.
+        needle = contains.casefold()
+        begins = since.next_offset - len(since.raw)
+        found = [
+            (line, begins + end)
+            for line, end in _lines_with_ends(since.raw)
+            if needle in line.casefold()
+        ]
         if found:
             return Watched(
                 matched=True,
-                lines=found,
-                next_offset=offset,
+                lines=[line for line, _ in found],
+                next_offset=found[-1][1],
                 restarted=restarted,
                 elapsed=time.monotonic() - began,
                 polls=polls,
                 fingerprint=fingerprint,
             )
+
+        if since.truncated:
+            continue
 
         left = deadline - time.monotonic()
         if left <= 0:
@@ -545,7 +626,12 @@ def watch_for(
         # fail inside `time.sleep` with "sleep length must be non-negative",
         # naming nothing; a watch whose first look matched never needed an
         # interval, and still answers.
-        if math.isnan(poll) or poll < 0:
+        #
+        # Zero is refused with the negatives: it is no interval either. Every
+        # sleep was then `sleep(0)`, so the watch re-read the log as fast as
+        # the host could until the budget ran out, holding the server's lock -
+        # the number of reads set by the machine, not by `timeout`/`poll`.
+        if not poll > 0:
             raise ValueError(f"poll={poll} is not a number of seconds between reads")
         time.sleep(min(poll, left))
 

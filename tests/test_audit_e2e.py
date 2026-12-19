@@ -837,8 +837,10 @@ def test_log_watch_matches_history_then_only_what_is_new(install):
     assert history["matched"] is True
     assert history["lines"] == ["Fakemod loaded"]
     assert history["polls"] == 1
+    # Resumes just past the line it reported, not past the read: the line
+    # after it was never reported, so a chained watch must still see it.
     end = history["next_offset"]
-    assert end == log.stat().st_size
+    assert end == len(b"Loading mods\nFakemod loaded\n")
 
     quiet = _ok(
         _tool(
@@ -854,7 +856,7 @@ def test_log_watch_matches_history_then_only_what_is_new(install):
     )
     # Not matching is an answer: the earlier line is not news.
     assert quiet["matched"] is False and quiet["lines"] == []
-    assert quiet["next_offset"] == end
+    assert quiet["next_offset"] == log.stat().st_size
     assert quiet["polls"] >= 1
 
     with log.open("ab") as handle:
