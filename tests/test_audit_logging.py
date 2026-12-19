@@ -252,15 +252,6 @@ def test_a_torn_archive_is_refused_with_its_name(tmp_path, monkeypatch):
 # ---- log_watch: the resume point must not swallow what was never reported --
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=Reproduced,
-    reason=(
-        "logs.py:watch_for returns next_offset at the END of the chunk it read, "
-        "not after the matched line, so a chained watch from that offset never "
-        "sees lines that followed the match and times out on a line on disk"
-    ),
-)
 def test_a_chained_watch_still_sees_the_line_after_the_first_match(tmp_path):
     """The documented chain: watch for one line, then pass `next_offset` to
     watch for the next. When both are already in the log - the usual case for

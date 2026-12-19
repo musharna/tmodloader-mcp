@@ -216,15 +216,6 @@ def test_an_empty_log_name_and_a_bare_extension(tmp_path):
     assert logs_mod.read(tmp_path, "client.log") == "x\n"
 
 
-@pytest.mark.xfail(
-    _IS_FILE_RAISES_ON_LONG_NAMES,
-    strict=True,
-    raises=OSError,
-    reason=(
-        "logs.read/read_since: a .log name longer than NAME_MAX raises a raw "
-        "OSError(ENAMETOOLONG) from Path.is_file instead of LogMissing/LogError"
-    ),
-)
 def test_a_log_name_longer_than_the_filesystem_allows_is_a_refusal(tmp_path):
     _log(tmp_path, "client.log", b"x\n")
     long_name = "a" * _NAME_MAX + ".log"

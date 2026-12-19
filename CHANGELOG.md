@@ -49,6 +49,26 @@ keeping, not because they broke a released API.
   the server's tool lock. A NaN or negative `poll` is refused by name when the
   watch has to wait, instead of failing inside `time.sleep` with a message
   naming no argument; a watch whose first read matches still answers.
+- **A chained `log_watch` no longer misses the line after the first match.**
+  On a match, `next_offset` now points just past the last line returned, not
+  past everything the watch read, so a second watch resumed from it sees the
+  lines that followed (the next step of a boot sequence, usually already on
+  disk) instead of timing out on a line in the file. A watch that times out
+  still resumes after everything it read.
+- **`log_watch` answers are capped like `log_since` answers** (512 KiB per
+  call). `offset=0` on a long session's log returned every matching line in
+  one answer, tens of MB. A read the cap cuts short is read on at once, so a
+  zero budget still searches the whole history; the rest resumes from
+  `next_offset`.
+- **`log_watch` refuses `poll=0`** when the watch has to wait, as it does a
+  negative poll. Zero made every sleep `sleep(0)`, so the watch re-read the
+  log as fast as the host allowed until the timeout, holding the tool lock.
+- **`logs(previous=True)` picks the same archive when two have the same
+  modification time.** The name now breaks the tie, where directory order
+  used to decide which run counted as "the previous one".
+- **A log name longer than the filesystem allows is refused** by `logs` and
+  `log_since`, naming the reason, instead of failing as an unexplained tool
+  error (on Python 3.12 and 3.13, `Path.is_file` re-raised ENAMETOOLONG).
 - **A line is ended by LF, CRLF or CR only.** `logs`, `log_since` and
   `log_watch` split one logged line in two at U+2028, U+2029, U+0085, form
   feed, vertical tab or `\x1c`-`\x1e`, so a `contains` filter returned only the

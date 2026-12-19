@@ -471,7 +471,7 @@ def test_a_watch_that_timed_out_on_a_half_written_line_resumes_onto_it_whole(
     assert retry.matched
     assert retry.lines == ["Mod Audit loaded"]
     assert retry.restarted is False
-    assert retry.next_offset == len(b"boot\nMod Audit loaded\nafter\n")
+    assert retry.next_offset == len(b"boot\nMod Audit loaded\n")
 
 
 # ---- server: stop retried after a survivor ----------------------------------
