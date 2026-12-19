@@ -1365,7 +1365,7 @@ def heartbeat() -> HeartbeatOut:
     ]
     return HeartbeatOut(
         clients=clients,
-        server=_entry(cfg.artifact(cfg.artifacts.heartbeat, server=True), None),
+        server=_entry(heartbeat_mod.server_file(cfg.save_dir, prefix), None),
     )
 
 
@@ -1743,7 +1743,7 @@ def diagnose_silence() -> str:
                     "ever written one"
                 )
             ]
-        server = heartbeat_mod.read(cfg.artifact(cfg.artifacts.heartbeat, server=True))
+        server = heartbeat_mod.read(heartbeat_mod.server_file(cfg.save_dir, prefix))
         readings = "\n".join(
             [
                 f"mod under test: {cfg.mod_name}",

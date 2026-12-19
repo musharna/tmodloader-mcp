@@ -310,14 +310,6 @@ def test_a_failed_join_can_be_retried_and_the_retry_is_recorded_once(
     assert session.started == set()
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "join() accepts a joined player's leftover heartbeat from an earlier "
-        "session as ready: neither stop() nor join() clears that player's "
-        "tokened artifacts"
-    ),
-)
 def test_a_join_does_not_return_on_the_heartbeat_an_earlier_join_left(
     monkeypatch, tmp_path
 ):

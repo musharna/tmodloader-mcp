@@ -21,6 +21,20 @@ keeping, not because they broke a released API.
 
 ### Fixed
 
+- **`heartbeat` and `diagnose_silence` find a server that writes its
+  address.** Both read only `<mod>-hooks-server.txt`, so a server started
+  with `-port` - every server `launch` starts - which writes
+  `<mod>-hooks-port<N>-server.txt`, was reported as "no heartbeat on disk"
+  while live and armed. They now take whichever of the two names was written
+  most recently.
+- **`join` no longer returns on the heartbeat a previous client under the same
+  name left behind.** It cleared nothing, so a re-join within 45 s of `stop`
+  read the dead client's world-ready heartbeat and returned ready before the
+  new client had loaded. It now clears the joining player's own leftover
+  files first, as `launch` does for its player.
+- **A readiness timeout while every heartbeat is live but no world has loaded
+  says so.** It read "no live heartbeat (missing or stale: [])" and blamed the
+  join; it now names the sides still loading and says nothing has failed.
 - **A character name holding an unpaired surrogate no longer crashes the
   tools that take a player name.** JSON such as `"\ud800"` decodes to a
   string UTF-8 cannot encode, and computing the player's file token raised

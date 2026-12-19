@@ -2164,10 +2164,7 @@ def _clear_stale_artifacts(
     ):
         if names is None:
             continue
-        for name in names.all:
-            if name in shared:
-                continue
-            cfg.artifact(name, server=on_server).unlink(missing_ok=True)
+        _clear_addressed_artifacts(cfg, names, on_server=on_server)
 
     # The lock is excluded from both loops above because it may belong to a
     # LIVE session - but a launch is exactly when a lock left by a DEAD run
@@ -2177,6 +2174,23 @@ def _clear_stale_artifacts(
         _break_stale_lock(cfg.artifact(cfg.artifacts.capture_lock, server=server))
 
     _release_trigger(cfg, player=player, port=port)
+
+
+def _clear_addressed_artifacts(
+    cfg: Config, names: Artifacts, *, on_server: bool
+) -> None:
+    """Delete one addressee's own leftover answers - never the shared three.
+
+    The per-player (or per-port) half of `_clear_stale_artifacts`, apart so
+    `join` can clear exactly its joining player's names and nothing a running
+    session is still using. The trigger, capture lock and stamp carry no token
+    today; they are skipped by name rather than by trusting that.
+    """
+    shared = (names.trigger, names.capture_lock, names.capture_stamp)
+    for name in names.all:
+        if name in shared:
+            continue
+        cfg.artifact(name, server=on_server).unlink(missing_ok=True)
 
 
 def world_problem(world: str) -> str | None:
@@ -2453,6 +2467,17 @@ def join(
             "them - and the game will kick one of them besides."
         )
 
+    # `launch`'s stale-artifact rule, for the one player this call adds. A
+    # previous session's client under this name left its tokened heartbeat
+    # world-ready and fresh for HEARTBEAT_MAX_AGE after its `stop`, and
+    # `_client_is_ready` reads exactly that file - so without this a re-join
+    # returned "ready" before the client it just spawned had loaded at all.
+    # After the duplicate check, so a refused join deletes nothing a running
+    # client owns; only this player's names, so the session's own are kept.
+    _clear_addressed_artifacts(
+        cfg, artifacts_for(cfg.mod_name, player), on_server=False
+    )
+
     before = _tml_pids(cfg)
     client_cmd = _client_join_cmd(cfg, session.port, player)
 
@@ -2637,6 +2662,21 @@ def _wait_ready(
             missing.append("no client heartbeat of any name appeared")
         else:
             missing.extend(p.name for p in found if not heartbeat_is_live(p))
+
+    # NOTHING IS MISSING: every side this mode needs has a live heartbeat, and
+    # the wait ran out because no world loaded. That is "still starting up" -
+    # `heartbeat.diagnose`'s name for it - not an absence, and it used to fall
+    # through to "no live heartbeat (missing or stale: [])" and the hint below
+    # that blames the join for a server that is plainly reporting.
+    if server_live and not client_missing:
+        watched = [*server_live, *(live if mode == "server_client" else [])]
+        loading = [p.name for p in watched if not _heartbeat_ready(p)]
+        raise SessionError(
+            f"no world loaded within {timeout:.0f}s, though every heartbeat "
+            f"is live (live, world not ready: {loading}). Nothing has failed - "
+            "the game is running and still loading the world. Wait, or raise "
+            "the launch timeout; if it never loads, the server log says why."
+        )
 
     # THE ADVICE HAS TO MATCH THE MODE THAT FAILED.
     #

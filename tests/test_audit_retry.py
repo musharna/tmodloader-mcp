@@ -707,14 +707,6 @@ def test_a_failed_join_whose_client_died_leaves_the_session_as_it_was(
     assert spawned[0] == spawned[1] == session_mod._client_join_cmd(cfg, 7810, "tst2")
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "join never clears the joining player's own leftover heartbeat, so a "
-        "re-join within HEARTBEAT_MAX_AGE returns ready against a dead client"
-    ),
-)
 def test_a_rejoin_does_not_return_on_the_previous_clients_heartbeat(
     tmp_path, monkeypatch
 ):

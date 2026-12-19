@@ -729,11 +729,6 @@ def test_heartbeat_reports_each_client_and_the_server_from_disk(install):
     assert "a game that ran and is no longer running" in stale["diagnosis"]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="server.heartbeat reads only <mod>-hooks-server.txt; a server started "
-    "with -port writes <mod>-hooks-port<N>-server.txt (which launch watches)",
-)
 def test_heartbeat_finds_a_server_that_writes_under_its_port(install):
     """MOD_CONTRACT.md: "A DEDICATED SERVER writes `<mod>-hooks-port<N>-server.txt`",
     and `launch` always passes `-port`. The tool reports that server absent -
@@ -755,11 +750,6 @@ def test_heartbeat_finds_a_server_that_writes_under_its_port(install):
     assert server["diagnosis"] == _ARMED
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="server.diagnose_silence reads only <mod>-hooks-server.txt, so a "
-    "port-addressed server's live heartbeat is reported as absent",
-)
 def test_the_diagnose_silence_prompt_reads_the_port_named_server_heartbeat(install):
     _session_up(install)
     (install.save / f"fakemod-hooks-{TOKEN}.txt").write_text(
