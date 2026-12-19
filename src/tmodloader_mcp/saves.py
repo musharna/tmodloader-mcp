@@ -414,16 +414,22 @@ def take(
         # the swap skipped the put-back, leaving the old snapshot hidden under
         # its dotted name - unlisted, unrestorable, and deleted first thing by
         # the next take of the label.
+        #
+        # DECIDED FROM THE DISK, not from a flag set after the rename: an
+        # interrupt between the rename returning and the flag's store skipped
+        # the put-back with the old snapshot already aside. That is exact only
+        # if nothing else can be at `aside`, so a leftover there (a killed
+        # take's) is removed STRICTLY first - a failure refuses the take with
+        # nothing moved, rather than leaving a stale copy to be put back.
         aside = snapshot_root(cfg) / f".{label}.replaced"
-        shutil.rmtree(aside, ignore_errors=True)
-        moved = False
+        with contextlib.suppress(FileNotFoundError):
+            shutil.rmtree(aside)
         try:
             if into.is_dir():
                 into.replace(aside)
-                moved = True
             staging.replace(into)
         except BaseException:
-            if moved:
+            if aside.is_dir() and not into.exists():
                 with contextlib.suppress(OSError):
                     aside.replace(into)
             raise

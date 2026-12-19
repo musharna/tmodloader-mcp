@@ -808,14 +808,14 @@ def test_a_snapshot_interrupted_mid_copy_leaves_the_previous_one_whole(
 
 
 def test_a_retake_interrupted_at_the_swap_keeps_the_old_snapshot(tmp_path, monkeypatch):
-    """saves.py:348-357. The old snapshot is renamed to `.<label>.replaced`,
-    then the staging directory is renamed into place, and the put-back is in
-    `except OSError`. A KeyboardInterrupt (or any signal handler's exception)
-    landing on that second rename is not an OSError: it skips the put-back,
-    and afterwards `read(label)` is None, `listing` hides both dot-directories,
-    and `restore(label)` answers "there is no snapshot called ...". The old
-    snapshot survives only as a hidden directory that the NEXT take of the
-    label deletes first thing - the "re-taking destroyed both" state the
+    """`take`'s swap. The old snapshot is renamed to `.<label>.replaced`,
+    then the staging directory is renamed into place. The put-back was in
+    `except OSError`, so a KeyboardInterrupt (or any signal handler's
+    exception) landing on that second rename skipped it, and afterwards
+    `read(label)` was None, `listing` hid both dot-directories,
+    and `restore(label)` answered "there is no snapshot called ...". The old
+    snapshot survived only as a hidden directory that the NEXT take of the
+    label deleted first thing - the "re-taking destroyed both" state the
     comment above the swap says this ordering exists to prevent.
 
     When `restore` re-takes `auto-before-restore`, this is the undo."""
@@ -850,6 +850,49 @@ def test_a_retake_interrupted_at_the_swap_keeps_the_old_snapshot(tmp_path, monke
         f"hidden in {sorted(p.name for p in saves.snapshot_root(cfg).iterdir())}"
     )
     assert _snapshot_world(cfg, "pre-test") == b"old-state"
+
+
+def test_a_retake_interrupted_just_after_moving_the_old_snapshot_aside_keeps_it(
+    tmp_path, monkeypatch
+):
+    """The other half of the swap: an interrupt that lands once the old
+    snapshot's rename to `.<label>.replaced` has RETURNED, before anything
+    after it runs. A put-back decided by a flag set after that rename skips
+    this instant (the flag is still unset while the rename is done on disk),
+    so the put-back is decided from what is on disk.
+    """
+    cfg = _save_cfg(tmp_path)
+    _populate(cfg, b"old-state")
+    saves.take(cfg, "pre-test", pids=_no_pids)
+    _populate(cfg, b"new-state")
+
+    real_replace = Path.replace
+    armed = {"on": True}
+
+    def interrupted_after_aside(self, target):
+        moved = real_replace(self, target)
+        if armed["on"] and self.name == "pre-test":
+            armed["on"] = False
+            raise KeyboardInterrupt
+        return moved
+
+    monkeypatch.setattr(Path, "replace", interrupted_after_aside)
+    with pytest.raises(KeyboardInterrupt):
+        saves.take(cfg, "pre-test", pids=_no_pids)
+    monkeypatch.undo()
+    if armed["on"]:
+        pytest.fail("the old snapshot was never moved aside - the hook point moved")
+
+    assert saves.read(cfg, "pre-test") is not None, (
+        "an interrupt just after the aside rename left no 'pre-test' snapshot: "
+        f"{sorted(p.name for p in saves.snapshot_root(cfg).iterdir())}"
+    )
+    assert _snapshot_world(cfg, "pre-test") == b"old-state"
+
+    # POSITIVE CONTROL: uninterrupted, the same re-take replaces it and tidies up.
+    saves.take(cfg, "pre-test", pids=_no_pids)
+    assert _snapshot_world(cfg, "pre-test") == b"new-state"
+    assert sorted(p.name for p in saves.snapshot_root(cfg).iterdir()) == ["pre-test"]
 
 
 def test_a_restore_interrupted_mid_copy_is_on_record_and_its_retry_keeps_the_undo(
