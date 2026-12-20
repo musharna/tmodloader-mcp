@@ -21,6 +21,15 @@ keeping, not because they broke a released API.
 
 ### Fixed
 
+- **A save directory that supports exclusive links is no longer pinned as
+  unusable by two overlapping first checks.** The claim probe named its files
+  by process id, so a prompt and a tool checking the config at once deleted
+  each other's probe, and the false "cannot support an exclusive claim"
+  verdict was cached for the rest of the process. Probe files are now named
+  per call.
+- **A WSL path given as `TMODLOADER_MOD_SOURCE_WIN` is reported.** For a mod
+  source outside `/mnt/<drive>`, `check` accepted any value, so a WSL path
+  passed and `build` handed it to Windows tModLoader, which cannot resolve it.
 - **A failed build now says what failed.** `build_mod` and `restart`'s
   refusal used to report `build failed: N error(s), M warning(s)` and nothing
   else. A compile failure now carries the compiler's diagnostic lines (the

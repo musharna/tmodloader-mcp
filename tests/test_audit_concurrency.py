@@ -309,16 +309,6 @@ def test_two_overlapping_restores_both_complete(tmp_path, monkeypatch):
 # ---- config: the claim probe behind every tool call -------------------------
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "config._claim_support names its probe files per PROCESS, so two "
-        "threads probing one directory delete each other's probe; the loser "
-        "returns 'cannot support an exclusive claim' and lru_cache pins it, "
-        "failing every later tool call with 'configuration is unusable'"
-    ),
-)
 def test_a_racing_claim_probe_never_pins_a_false_verdict(tmp_path, monkeypatch):
     """Reachable inside ONE server: the prompts (`diagnose_silence`,
     `start_a_session`) call `_cfg()` without `_ONE_AT_A_TIME`, and the SDK runs
