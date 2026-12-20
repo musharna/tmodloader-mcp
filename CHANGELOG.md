@@ -21,6 +21,14 @@ keeping, not because they broke a released API.
 
 ### Fixed
 
+- **`api_search` from an installed package can find its indexer.** The wheel
+  shipped the Python package only, and the indexer was looked up at
+  `tools/ApiIndex` above it, a path only a source checkout has. So every
+  `uv tool install` / `pip install` / `uvx` user got "the indexer is missing",
+  even with the .NET SDK installed. The wheel (and the sdist it is built from)
+  now carries the indexer's project inside the package, and `api_search` builds
+  it from there. As in a checkout, the first build writes `bin/` and `obj/`
+  next to it.
 - **`inventory` no longer invents mods from an `enabled.json` it cannot
   read.** An entry that is not a string (`null`, `3`, `{...}`) was `str()`ed
   into an enabled mod called `None`, `3` or `{'a': 1}`; it is now refused,
