@@ -21,6 +21,12 @@ keeping, not because they broke a released API.
 
 ### Fixed
 
+- **A port outside 1-65535 no longer gets a server address the mod cannot
+  have.** `server_address(0)` spelled `port0` (and `70000`, `port70000`),
+  while the mod's `DevArtifacts.ServerAddress` gives no address for such a
+  port, so requests were addressed to a name the server ignores and the
+  wait watched answer files it never writes. Both sides now give None
+  outside 1-65535.
 - **A save directory that supports exclusive links is no longer pinned as
   unusable by two overlapping first checks.** The claim probe named its files
   by process id, so a prompt and a tool checking the config at once deleted
