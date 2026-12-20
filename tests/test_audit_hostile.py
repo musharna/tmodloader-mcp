@@ -479,13 +479,6 @@ def test_a_negative_search_limit_is_refused_rather_than_inverted():
 # ---- inventory: the mod list and the character header -------------------
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=DID_NOT_RAISE,
-    reason="inventory.mods str()s every enabled.json entry, so [null, 5] "
-    "reports mods named 'None' and '5' as enabled instead of refusing a list "
-    "it cannot read",
-)
 def test_an_enabled_list_holding_non_names_is_refused_not_invented(tmp_path):
     """`mods` draws the line itself: an `enabled.json` that "will not parse is
     an error, because it means something wrote a mod list this cannot read -

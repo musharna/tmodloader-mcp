@@ -187,10 +187,15 @@ def mods(save_dir: Path) -> list[Mod]:
     if manifest.is_file():
         try:
             parsed = json.loads(manifest.read_text(encoding="utf-8-sig"))
-        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        except (OSError, ValueError, RecursionError) as exc:
             # OSError covers a file deleted or locked between the check and
             # the read; either way the answer is the same as unparseable JSON:
             # a mod list exists that this cannot read, which needs a human.
+            # ValueError is every way the text itself is refused: not UTF-8
+            # (UnicodeDecodeError), not JSON (JSONDecodeError), and an integer
+            # past the int-to-str digit limit, which json.loads raises as a
+            # plain ValueError. RecursionError is nesting deeper than the
+            # decoder recurses. All of them are this file being unreadable.
             raise InventoryError(
                 f"{manifest} exists and is not valid JSON: {exc}"
             ) from exc
@@ -198,7 +203,16 @@ def mods(save_dir: Path) -> list[Mod]:
             raise InventoryError(
                 f"{manifest} is {type(parsed).__name__}, expected a list"
             )
-        enabled = {str(name) for name in parsed}
+        # A mod list is a list of names. `str()` would turn `null` into an
+        # enabled mod called "None", so an entry that is not a string is the
+        # same unreadable list as above, not a name to invent.
+        for index, name in enumerate(parsed):
+            if not isinstance(name, str):
+                raise InventoryError(
+                    f"{manifest} entry {index} is {type(name).__name__}, "
+                    "expected a mod name (a string)"
+                )
+        enabled = set(parsed)
 
     built = {p.stem for p in folder.glob("*.tmod")}
 

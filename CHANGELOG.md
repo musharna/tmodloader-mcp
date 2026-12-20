@@ -21,6 +21,13 @@ keeping, not because they broke a released API.
 
 ### Fixed
 
+- **`inventory` no longer invents mods from an `enabled.json` it cannot
+  read.** An entry that is not a string (`null`, `3`, `{...}`) was `str()`ed
+  into an enabled mod called `None`, `3` or `{'a': 1}`; it is now refused,
+  naming the entry. An integer past Python's 4300-digit limit or nesting
+  deeper than the decoder recurses leaked `ValueError` / `RecursionError`
+  instead of the "exists and is not valid JSON" refusal every other unreadable
+  mod list gets; both now get it.
 - **Every `N/A (<why>)` a mod writes now reads as null, as
   `docs/MOD_CONTRACT.md` promises.** `diag` recognised only the two reasons
   this mod happens to write, so a dump line such as `x: N/A (not loaded)` came

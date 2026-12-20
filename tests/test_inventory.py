@@ -218,6 +218,27 @@ def test_a_manifest_of_the_wrong_shape_is_an_error(save):
         inventory.mods(save)
 
 
+def test_a_manifest_entry_that_is_not_a_name_is_refused_by_position(save):
+    """A list of names is the only list `mods` reads; `str(None)` is not one.
+
+    The refusal says WHICH entry and what it is, because the fix is a human
+    editing that line of `enabled.json`.
+    """
+    manifest = save / "Mods" / "enabled.json"
+
+    # POSITIVE CONTROL: a list of strings, empty string and duplicates included,
+    # is read as written.
+    manifest.write_text(json.dumps(["Biomancy", "", "Biomancy"]))
+    assert [m.name for m in inventory.mods(save)] == ["", "Biomancy"]
+
+    manifest.write_text(json.dumps(["Biomancy", None, 3]))
+    with pytest.raises(
+        inventory.InventoryError,
+        match=r"enabled\.json entry 1 is NoneType, expected a mod name \(a string\)\Z",
+    ):
+        inventory.mods(save)
+
+
 def test_an_absent_directory_is_empty_rather_than_a_crash(tmp_path):
     """A save directory with none of the three subfolders still answers."""
     assert inventory.worlds(tmp_path) == []

@@ -532,11 +532,6 @@ def test_log_files_survives_an_archive_that_vanishes_while_it_lists(cfg):
     assert _out("log_files", {})["archived_runs"] in (1, 2)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="inventory.mods str()s every enabled.json entry, so [null, 3] "
-    "reports enabled mods named 'None' and '3' instead of refusing the file",
-)
 def test_an_enabled_list_of_non_names_is_refused_not_invented(cfg):
     """`mods` refuses an `enabled.json` it cannot read - "a mod list exists
     that this cannot read, which needs a human" - and checks it is a list. It
