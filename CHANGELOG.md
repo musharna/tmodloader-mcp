@@ -21,6 +21,19 @@ keeping, not because they broke a released API.
 
 ### Fixed
 
+- **Snapshots survive overlapping and interrupted calls, and list in a fixed
+  order.** Two takes of one label shared one staging directory, so the second
+  could empty the first mid-copy and the first then published a snapshot
+  missing a file its manifest listed; a second take of a label now refuses
+  while the first runs (a lock the kernel drops if its holder dies, so a
+  killed take's leftover is still reclaimed). Two restores recording
+  themselves at once shared one staging file for the restore record, and one
+  refused after re-taking the undo; an overlapping write now stages under a
+  name of its own, and a record that cannot be written leaves no staging file
+  behind. An interrupt landing on a re-take's swap no longer hides the old
+  snapshot. `save_snapshots` lists snapshots taken in one clock tick by
+  label, the same on every filesystem, and a manifest whose `taken` is NaN or
+  infinite is treated as unreadable instead of scrambling the order.
 - **`heartbeat` and `diagnose_silence` find a server that writes its
   address.** Both read only `<mod>-hooks-server.txt`, so a server started
   with `-port` - every server `launch` starts - which writes

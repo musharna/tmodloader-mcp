@@ -459,13 +459,6 @@ def test_one_manifest_with_an_infinite_size_does_not_hide_every_snapshot(
     assert [(s.label, s.size) for s in saves_mod.listing(cfg)] == [("good", 11)]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "saves.read accepts a NaN `taken`, and NaN breaks the sort in "
-        "listing(), so the other snapshots are no longer newest first"
-    ),
-)
 def test_a_nan_taken_time_does_not_scramble_the_listing(tmp_path, monkeypatch):
     """`listing`: "Every readable snapshot, newest first", sorted on `taken`.
     `read` takes `float(held["taken"])`, which is NaN for a manifest holding
