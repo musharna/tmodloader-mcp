@@ -21,6 +21,11 @@ keeping, not because they broke a released API.
 
 ### Fixed
 
+- **Every `N/A (<why>)` a mod writes now reads as null, as
+  `docs/MOD_CONTRACT.md` promises.** `diag` recognised only the two reasons
+  this mod happens to write, so a dump line such as `x: N/A (not loaded)` came
+  back as that string — truthy, and readable as a real value. `NONE` and a
+  bare `N/A` are unchanged.
 - **`captures` no longer lists, and `prune_captures` no longer deletes, a
   player's in-flight drop box.** A drop box is `<mod>-shot-<token>.png`, and
   for a name like `Agent cafe 034`, whose slug ends in four hex and three
