@@ -194,14 +194,6 @@ def test_previous_log_with_distinct_archive_mtimes_reads_the_same_run(
     assert reverse == (["run-a.zip", "run-b.zip"], "run B\n")
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "logs.archives sorts by st_mtime alone, so on a tie read(previous=True) "
-        "returns whichever archive the directory lists last"
-    ),
-)
 def test_previous_log_with_equal_archive_mtimes_reads_the_same_run(
     tmp_path, monkeypatch
 ):

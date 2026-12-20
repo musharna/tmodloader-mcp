@@ -297,6 +297,46 @@ def test_the_watcher_finds_a_needle_that_straddles_two_polls(tmp_path):
     assert got.matched, "a line on disk was reported as never having happened"
 
 
+def test_a_capped_watch_reads_its_whole_backlog_and_bounds_each_answer(tmp_path):
+    """With a byte `limit`, a zero budget still looks at the WHOLE history: a
+    read the cap cut short is read on at once, not after `poll`. And every
+    answer stays under the cap, resuming after its last line, so chained
+    watches return every match exactly once."""
+    log = _logdir(tmp_path) / "client.log"
+    noise = "".join(f"line {n:04d}\n" for n in range(200))  # 10 bytes a line
+    log.write_text(noise + "needle 1\nneedle 2\n")
+
+    # Positive control: uncapped, one read finds both.
+    whole = logs.watch_for(tmp_path, "client.log", contains="needle", timeout=0)
+    assert (whole.matched, whole.lines, whole.polls) == (
+        True,
+        ["needle 1", "needle 2"],
+        1,
+    )
+
+    capped = logs.watch_for(
+        tmp_path, "client.log", contains="needle", timeout=0, limit=100
+    )
+    assert capped.matched, "a capped zero-budget watch stopped short of its backlog"
+    assert capped.lines == ["needle 1", "needle 2"]
+    assert capped.polls == 21  # 20 full reads of noise, then the needles
+    assert capped.next_offset == log.stat().st_size
+
+    hits = [f"hit {n:02d}" for n in range(50)]  # 7 bytes a line with its end
+    log.write_text("".join(f"{h}\n" for h in hits))
+    seen: list[str] = []
+    offset = 0
+    while offset < log.stat().st_size:
+        got = logs.watch_for(
+            tmp_path, "client.log", contains="hit", offset=offset, timeout=0, limit=100
+        )
+        assert got.matched
+        assert sum(len(line) + 1 for line in got.lines) <= 100
+        seen += got.lines
+        offset = got.next_offset
+    assert seen == hits
+
+
 # ---- the fingerprint -----------------------------------------------------
 
 

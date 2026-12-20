@@ -358,12 +358,6 @@ def test_a_watch_reads_each_byte_of_the_log_once_across_its_polls(
     assert sum(size for _, _, size in seen) == path.stat().st_size == 5516
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="log_watch reads and returns the whole remaining log with no byte "
-    "cap, so one answer can be tens of MB - the bound log_since already has",
-)
 def test_a_log_watch_answer_is_bounded_like_a_log_since_answer(tmp_path, monkeypatch):
     """`log_since` caps one answer at `_LOG_SINCE_LIMIT` because "a single
     uncapped call once returned a whole session's log, tens of MB, as one MCP
@@ -428,12 +422,6 @@ def test_a_watch_with_a_nan_budget_still_ends(tmp_path, monkeypatch):
     assert len(clock.sleeps) <= 1
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="logs.watch_for with poll=0 busy-polls: its read count is set by "
-    "host speed, not by timeout/poll",
-)
 def test_how_often_a_watch_reads_does_not_depend_on_how_fast_the_host_is(
     tmp_path, monkeypatch
 ):

@@ -752,6 +752,7 @@ def test_log_watch_finds_a_line_already_there_and_answers_a_miss(cfg):
     assert hit["matched"] is True
     assert hit["lines"] == ["Mod Fakemod loaded"]
     assert hit["polls"] == 1
+    assert hit["next_offset"] == len(b"booting\nMod Fakemod loaded\n")
 
     miss = server_mod.log_watch(
         "client.log",
@@ -761,7 +762,7 @@ def test_log_watch_finds_a_line_already_there_and_answers_a_miss(cfg):
         timeout=0.0,
     )
     assert miss["matched"] is False and miss["lines"] == []
-    assert miss["next_offset"] == hit["next_offset"]
+    assert miss["next_offset"] == len(b"booting\nMod Fakemod loaded\nidle\n")
 
     with pytest.raises(ToolError, match="needs `contains`"):
         server_mod.log_watch("client.log", "", timeout=0.0)
