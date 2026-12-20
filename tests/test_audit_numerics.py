@@ -380,14 +380,6 @@ def test_api_search_is_not_truncated_when_every_match_fit(tmp_path, monkeypatch)
 # ---- server address range ---------------------------------------------------
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "triggers.server_address spells any int as an address; the mod's "
-        "DevArtifacts.ServerAddress gives no address outside 1-65535, so the "
-        "two sides disagree and every targeted server request goes unanswered"
-    ),
-)
 @pytest.mark.parametrize("port", [0, -1, 65536, 70000])
 def test_a_port_the_mod_cannot_address_has_no_address_here_either(port):
     """The docstring's whole argument for `server_address` is that both sides
@@ -459,13 +451,6 @@ def test_one_manifest_with_an_infinite_size_does_not_hide_every_snapshot(
     assert [(s.label, s.size) for s in saves_mod.listing(cfg)] == [("good", 11)]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "saves.read accepts a NaN `taken`, and NaN breaks the sort in "
-        "listing(), so the other snapshots are no longer newest first"
-    ),
-)
 def test_a_nan_taken_time_does_not_scramble_the_listing(tmp_path, monkeypatch):
     """`listing`: "Every readable snapshot, newest first", sorted on `taken`.
     `read` takes `float(held["taken"])`, which is NaN for a manifest holding

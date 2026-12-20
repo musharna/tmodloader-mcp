@@ -15,8 +15,10 @@ about the exit code, which tModLoader does not use reliably here.
 
 from __future__ import annotations
 
+import dataclasses
 import math
 import re
+import signal
 import subprocess
 from dataclasses import dataclass
 
@@ -33,6 +35,17 @@ SUCCESS_MARKER = "Compilation finished with"
 #: the 4300 digits `int()` will convert - both of which `int()` refuses.
 _COUNT = re.compile(r"[0-9]{1,10}")
 
+#: A diagnostic as Roslyn prints it - `Foo.cs(12,5): error CS0246: ...` or
+#: `CSC : error CS2001: ...` - the line that says WHAT is wrong and where.
+_DIAGNOSTIC = re.compile(r"\berror [A-Z]+[0-9]+:")
+
+#: How many diagnostics a failed summary carries before it says how many more.
+_MAX_DIAGNOSTICS = 20
+
+#: How much of the output a summary with no compiler verdict quotes: the END,
+#: which is where tModLoader says why it stopped.
+_REASON_CHARS = 2000
+
 
 @dataclass(frozen=True)
 class BuildResult:
@@ -47,6 +60,11 @@ class BuildResult:
     #: Recorded rather than inferred, because `summary` was reading those zeros
     #: as a verdict and announcing a compile failure with no errors in it.
     timed_out: bool = False
+    #: The signal that ended the build, when one did. The output can already
+    #: hold the compile line - tModLoader prints it BEFORE packaging - so a
+    #: build killed in between reads as clean while no .tmod was written.
+    #: Recorded from the process, because the output cannot say it.
+    killed_by: int | None = None
 
     @property
     def summary(self) -> str:
@@ -59,8 +77,36 @@ class BuildResult:
             # Ahead of the counts, because here they are zero for want of a
             # build rather than for want of anything wrong with the code.
             return self.output
+        if self.killed_by is not None:
+            try:
+                name = signal.Signals(self.killed_by).name
+            except ValueError:
+                name = f"signal {self.killed_by}"
+            return (
+                f"the build was killed by {name} before it finished, so no .tmod "
+                "from it can be trusted - build again"
+            )
+        if not self.ok and self.errors == 0:
+            # Not ok, no errors and the game not open: the compiler never gave
+            # a verdict. Zero here is the absence of counts, not a count, and
+            # what tModLoader printed is the only evidence of why.
+            said = self.output.strip()[-_REASON_CHARS:]
+            return (
+                "the build stopped before the compiler reported, so nothing is "
+                "known about whether the code compiles. tModLoader said:\n"
+                + (said or "(nothing)")
+            )
         if not self.ok:
-            return f"build failed: {self.errors} error(s), {self.warnings} warning(s)"
+            head = f"build failed: {self.errors} error(s), {self.warnings} warning(s)"
+            found = [
+                line.strip()
+                for line in self.output.splitlines()
+                if _DIAGNOSTIC.search(line)
+            ]
+            shown = found[:_MAX_DIAGNOSTICS]
+            if len(found) > len(shown):
+                shown.append(f"... and {len(found) - len(shown)} more")
+            return "\n".join([head, *shown])
         return f"Compilation finished with {self.errors} errors and {self.warnings} warnings"
 
 
@@ -133,6 +179,9 @@ def build(cfg: Config, *, timeout: float = 600.0) -> BuildResult:
                 cfg.mod_source_win,
             ],
             cwd=str(cfg.tml_dir),
+            # Not the server's stdin: that is the JSON-RPC channel, and every
+            # byte the child reads from it is a request the server never sees.
+            stdin=subprocess.DEVNULL,
             capture_output=True,
             # The bytes come from a Windows process in its console's code page,
             # not necessarily UTF-8, and one accented folder name must not turn
@@ -169,4 +218,10 @@ def build(cfg: Config, *, timeout: float = 600.0) -> BuildResult:
             timed_out=True,
         )
 
-    return interpret(proc.stdout + proc.stderr)
+    result = interpret(proc.stdout + proc.stderr)
+    if proc.returncode < 0:
+        # Not the exit code the module docstring distrusts: `subprocess` sets a
+        # negative one only when a signal ended the child, which the output
+        # cannot report - it stops wherever the kill landed.
+        return dataclasses.replace(result, ok=False, killed_by=-proc.returncode)
+    return result

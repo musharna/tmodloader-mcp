@@ -175,8 +175,16 @@ def server_address(port: int | None) -> str | None:
     `<mod>-capture.trigger` and a dedicated server polls
     `<mod>-capture-server.trigger`, so this form is only ever compared against
     a server and a character name only ever against a client.
+
+    A PORT OUTSIDE 1-65535 NAMES NOTHING, on both sides. The mod's
+    `DevArtifacts.ServerAddress` returns null for `port < 1 || port > 65535`,
+    so a server launched on `-port 0` or `-port 70000` answers under the
+    unaddressed names. Spelling `port70000` here would address requests and
+    wait on answers the server never recognises as its own.
     """
-    return None if port is None else f"port{port}"
+    if port is None or port < 1 or port > 65535:
+        return None
+    return f"port{port}"
 
 
 @dataclass(frozen=True)

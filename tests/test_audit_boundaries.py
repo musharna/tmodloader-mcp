@@ -18,7 +18,6 @@ from __future__ import annotations
 import math
 import os
 import struct
-import sys
 import zlib
 from pathlib import Path
 
@@ -48,12 +47,6 @@ from tmodloader_mcp.triggers import (
 
 #: The longest name one path component can have on ext4, NTFS and DrvFs.
 _NAME_MAX = 255
-
-#: Python 3.14's `Path.is_file` swallows every OSError (it calls
-#: `os.path.isfile`); 3.12 and 3.13 re-raise ENAMETOOLONG. Measured on 3.12.3,
-#: 3.13.18 and 3.14.6. The too-long-name bugs below exist only where it
-#: re-raises, so their xfail is conditional on that and not on a guess.
-_IS_FILE_RAISES_ON_LONG_NAMES = sys.version_info < (3, 14)
 
 
 # ---- shared fakes ------------------------------------------------------------
@@ -216,15 +209,6 @@ def test_an_empty_log_name_and_a_bare_extension(tmp_path):
     assert logs_mod.read(tmp_path, "client.log") == "x\n"
 
 
-@pytest.mark.xfail(
-    _IS_FILE_RAISES_ON_LONG_NAMES,
-    strict=True,
-    raises=OSError,
-    reason=(
-        "logs.read/read_since: a .log name longer than NAME_MAX raises a raw "
-        "OSError(ENAMETOOLONG) from Path.is_file instead of LogMissing/LogError"
-    ),
-)
 def test_a_log_name_longer_than_the_filesystem_allows_is_a_refusal(tmp_path):
     _log(tmp_path, "client.log", b"x\n")
     long_name = "a" * _NAME_MAX + ".log"
@@ -234,10 +218,16 @@ def test_a_log_name_longer_than_the_filesystem_allows_is_a_refusal(tmp_path):
 
     # OSError is not in server._REFUSALS, so at the MCP surface this arrives as
     # "Error executing tool logs" with the reason only in the server log.
-    with pytest.raises(logs_mod.LogError):
+    #
+    # A refusal that NAMES the failed lookup, not `LogMissing`: that subclass
+    # also passes `raises(LogError)`, and "there is no such log" for a name
+    # the disk cannot hold is the wrong answer in a fine-looking type.
+    with pytest.raises(logs_mod.LogError, match=r"cannot be looked up") as read:
         logs_mod.read(tmp_path, long_name)
-    with pytest.raises(logs_mod.LogError):
+    assert not isinstance(read.value, logs_mod.LogMissing)
+    with pytest.raises(logs_mod.LogError, match=r"cannot be looked up") as since:
         logs_mod.read_since(tmp_path, long_name, offset=0)
+    assert not isinstance(since.value, logs_mod.LogMissing)
 
 
 # ---- logs.watch_for (the log_watch tool) ------------------------------------------

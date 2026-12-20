@@ -63,6 +63,43 @@ def client_files(save_dir: Path, mod_prefix: str) -> list[Path]:
     )
 
 
+def server_file(save_dir: Path, mod_prefix: str) -> Path:
+    """The dedicated server's heartbeat in this directory, under either name.
+
+    MOD_CONTRACT.md: a server writes `<mod>-hooks-port<N>-server.txt`, `<N>`
+    the `-port` on its own command line, and falls back to the plain
+    `<mod>-hooks-server.txt` only when it cannot read one. `launch` always
+    passes `-port`, so the addressed name is the one every server this harness
+    starts writes. Reading only the plain name reported a live server as never
+    having loaded the mod.
+
+    Discovered rather than named because a reader off disk has no session and
+    so no port. Where several are present - a plain file a pre-address
+    responder left beside an addressed one, or a previous port's - the most
+    recently written is the one a running server is still writing. With none,
+    the plain name comes back so `read` reports it absent.
+    """
+    plain = save_dir / f"{mod_prefix}-hooks-server.txt"
+    pattern = re.compile(
+        rf"\A{re.escape(mod_prefix)}-hooks(-port[0-9]+)?-server\.txt\Z"
+    )
+    if not save_dir.is_dir():
+        return plain
+    found = [e for e in save_dir.iterdir() if pattern.match(e.name)]
+    if not found:
+        return plain
+
+    def written(path: Path) -> float:
+        try:
+            return path.stat().st_mtime
+        except (OSError, ValueError):
+            # Present and refusing to answer: still a candidate, so `read`
+            # can say "present but unreadable" when it is the only one.
+            return float("-inf")
+
+    return max(sorted(found, key=lambda p: p.name), key=written)
+
+
 def player_of(filename: str, mod_prefix: str) -> str | None:
     """The token in a client heartbeat's name, or None for the unsuffixed form.
 

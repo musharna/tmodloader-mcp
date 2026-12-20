@@ -194,14 +194,6 @@ def test_previous_log_with_distinct_archive_mtimes_reads_the_same_run(
     assert reverse == (["run-a.zip", "run-b.zip"], "run B\n")
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "logs.archives sorts by st_mtime alone, so on a tie read(previous=True) "
-        "returns whichever archive the directory lists last"
-    ),
-)
 def test_previous_log_with_equal_archive_mtimes_reads_the_same_run(
     tmp_path, monkeypatch
 ):
@@ -283,14 +275,6 @@ def test_snapshots_with_distinct_stamps_list_identically_in_any_order(
     assert reverse == ["gamma", "beta", "alpha"]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "saves.listing sorts by `taken` alone, so snapshots stamped in one "
-        "clock tick list (and are named in restore's refusal) in directory order"
-    ),
-)
 def test_snapshots_with_equal_stamps_list_identically_in_any_order(
     tmp_path, monkeypatch
 ):

@@ -1365,7 +1365,7 @@ def heartbeat() -> HeartbeatOut:
     ]
     return HeartbeatOut(
         clients=clients,
-        server=_entry(cfg.artifact(cfg.artifacts.heartbeat, server=True), None),
+        server=_entry(heartbeat_mod.server_file(cfg.save_dir, prefix), None),
     )
 
 
@@ -1519,7 +1519,7 @@ def log_watch(
             when resuming — see `log_since` for the rotation it catches.
             Within one call the polls carry it themselves.
         timeout: Seconds for the WHOLE call, spent across every poll.
-        poll: Seconds between reads.
+        poll: Seconds between reads; more than zero.
 
     THE OFFSET IS THE MECHANISM. Each poll resumes where the last stopped, so a
     line is matched exactly once — never missed in the gap between two polls,
@@ -1545,6 +1545,10 @@ def log_watch(
         fingerprint=fingerprint,
         timeout=timeout,
         poll=poll,
+        # The bound `log_since` holds, for the same reason: `offset=0` includes
+        # the log's history, and a long session's log matched in one read was
+        # tens of MB in one answer. The rest resumes from `next_offset`.
+        limit=_LOG_SINCE_LIMIT,
     )
     return LogWatchOut(
         matched=got.matched,
@@ -1743,7 +1747,7 @@ def diagnose_silence() -> str:
                     "ever written one"
                 )
             ]
-        server = heartbeat_mod.read(cfg.artifact(cfg.artifacts.heartbeat, server=True))
+        server = heartbeat_mod.read(heartbeat_mod.server_file(cfg.save_dir, prefix))
         readings = "\n".join(
             [
                 f"mod under test: {cfg.mod_name}",

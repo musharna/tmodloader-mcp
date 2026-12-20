@@ -21,6 +21,83 @@ keeping, not because they broke a released API.
 
 ### Fixed
 
+- **`api_search` from an installed package can find its indexer.** The wheel
+  shipped the Python package only, and the indexer was looked up at
+  `tools/ApiIndex` above it, a path only a source checkout has. So every
+  `uv tool install` / `pip install` / `uvx` user got "the indexer is missing",
+  even with the .NET SDK installed. The wheel (and the sdist it is built from)
+  now carries the indexer's project inside the package, and `api_search` builds
+  it from there. As in a checkout, the first build writes `bin/` and `obj/`
+  next to it.
+- **`inventory` no longer invents mods from an `enabled.json` it cannot
+  read.** An entry that is not a string (`null`, `3`, `{...}`) was `str()`ed
+  into an enabled mod called `None`, `3` or `{'a': 1}`; it is now refused,
+  naming the entry. An integer past Python's 4300-digit limit or nesting
+  deeper than the decoder recurses leaked `ValueError` / `RecursionError`
+  instead of the "exists and is not valid JSON" refusal every other unreadable
+  mod list gets; both now get it.
+- **Every `N/A (<why>)` a mod writes now reads as null, as
+  `docs/MOD_CONTRACT.md` promises.** `diag` recognised only the two reasons
+  this mod happens to write, so a dump line such as `x: N/A (not loaded)` came
+  back as that string — truthy, and readable as a real value. `NONE` and a
+  bare `N/A` are unchanged.
+- **`captures` no longer lists, and `prune_captures` no longer deletes, a
+  player's in-flight drop box.** A drop box is `<mod>-shot-<token>.png`, and
+  for a name like `Agent cafe 034`, whose slug ends in four hex and three
+  digits and whose digest is all letters, it also read as a capture with
+  index `034` and the digest as its region. The capture pattern now refuses
+  any name that is a drop box.
+- **A port outside 1-65535 no longer gets a server address the mod cannot
+  have.** `server_address(0)` spelled `port0` (and `70000`, `port70000`),
+  while the mod's `DevArtifacts.ServerAddress` gives no address for such a
+  port, so requests were addressed to a name the server ignores and the
+  wait watched answer files it never writes. Both sides now give None
+  outside 1-65535.
+- **A save directory that supports exclusive links is no longer pinned as
+  unusable by two overlapping first checks.** The claim probe named its files
+  by process id, so a prompt and a tool checking the config at once deleted
+  each other's probe, and the false "cannot support an exclusive claim"
+  verdict was cached for the rest of the process. Probe files are now named
+  per call.
+- **A WSL path given as `TMODLOADER_MOD_SOURCE_WIN` is reported.** For a mod
+  source outside `/mnt/<drive>`, `check` accepted any value, so a WSL path
+  passed and `build` handed it to Windows tModLoader, which cannot resolve it.
+- **A failed build now says what failed.** `build_mod` and `restart`'s
+  refusal used to report `build failed: N error(s), M warning(s)` and nothing
+  else. A compile failure now carries the compiler's diagnostic lines (the
+  first 20, then a count of the rest). A build that never reached the
+  compiler no longer reads as `0 error(s)`: it says the compiler never
+  reported and quotes the end of tModLoader's output. A build killed by a
+  signal after the compile line but before packaging is no longer reported
+  as built. The build's `dotnet.exe` no longer inherits the server's stdin,
+  so it cannot read JSON-RPC requests meant for the server.
+- **Snapshots survive overlapping and interrupted calls, and list in a fixed
+  order.** Two takes of one label shared one staging directory, so the second
+  could empty the first mid-copy and the first then published a snapshot
+  missing a file its manifest listed; a second take of a label now refuses
+  while the first runs (a lock the kernel drops if its holder dies, so a
+  killed take's leftover is still reclaimed). Two restores recording
+  themselves at once shared one staging file for the restore record, and one
+  refused after re-taking the undo; an overlapping write now stages under a
+  name of its own, and a record that cannot be written leaves no staging file
+  behind. An interrupt landing on a re-take's swap no longer hides the old
+  snapshot. `save_snapshots` lists snapshots taken in one clock tick by
+  label, the same on every filesystem, and a manifest whose `taken` is NaN or
+  infinite is treated as unreadable instead of scrambling the order.
+- **`heartbeat` and `diagnose_silence` find a server that writes its
+  address.** Both read only `<mod>-hooks-server.txt`, so a server started
+  with `-port` - every server `launch` starts - which writes
+  `<mod>-hooks-port<N>-server.txt`, was reported as "no heartbeat on disk"
+  while live and armed. They now take whichever of the two names was written
+  most recently.
+- **`join` no longer returns on the heartbeat a previous client under the same
+  name left behind.** It cleared nothing, so a re-join within 45 s of `stop`
+  read the dead client's world-ready heartbeat and returned ready before the
+  new client had loaded. It now clears the joining player's own leftover
+  files first, as `launch` does for its player.
+- **A readiness timeout while every heartbeat is live but no world has loaded
+  says so.** It read "no live heartbeat (missing or stale: [])" and blamed the
+  join; it now names the sides still loading and says nothing has failed.
 - **A character name holding an unpaired surrogate no longer crashes the
   tools that take a player name.** JSON such as `"\ud800"` decodes to a
   string UTF-8 cannot encode, and computing the player's file token raised
@@ -49,6 +126,26 @@ keeping, not because they broke a released API.
   the server's tool lock. A NaN or negative `poll` is refused by name when the
   watch has to wait, instead of failing inside `time.sleep` with a message
   naming no argument; a watch whose first read matches still answers.
+- **A chained `log_watch` no longer misses the line after the first match.**
+  On a match, `next_offset` now points just past the last line returned, not
+  past everything the watch read, so a second watch resumed from it sees the
+  lines that followed (the next step of a boot sequence, usually already on
+  disk) instead of timing out on a line in the file. A watch that times out
+  still resumes after everything it read.
+- **`log_watch` answers are capped like `log_since` answers** (512 KiB per
+  call). `offset=0` on a long session's log returned every matching line in
+  one answer, tens of MB. A read the cap cuts short is read on at once, so a
+  zero budget still searches the whole history; the rest resumes from
+  `next_offset`.
+- **`log_watch` refuses `poll=0`** when the watch has to wait, as it does a
+  negative poll. Zero made every sleep `sleep(0)`, so the watch re-read the
+  log as fast as the host allowed until the timeout, holding the tool lock.
+- **`logs(previous=True)` picks the same archive when two have the same
+  modification time.** The name now breaks the tie, where directory order
+  used to decide which run counted as "the previous one".
+- **A log name longer than the filesystem allows is refused** by `logs` and
+  `log_since`, naming the reason, instead of failing as an unexplained tool
+  error (on Python 3.12 and 3.13, `Path.is_file` re-raised ENAMETOOLONG).
 - **A line is ended by LF, CRLF or CR only.** `logs`, `log_since` and
   `log_watch` split one logged line in two at U+2028, U+2029, U+0085, form
   feed, vertical tab or `\x1c`-`\x1e`, so a `contains` filter returned only the

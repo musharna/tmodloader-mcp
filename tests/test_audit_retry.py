@@ -471,7 +471,7 @@ def test_a_watch_that_timed_out_on_a_half_written_line_resumes_onto_it_whole(
     assert retry.matched
     assert retry.lines == ["Mod Audit loaded"]
     assert retry.restarted is False
-    assert retry.next_offset == len(b"boot\nMod Audit loaded\nafter\n")
+    assert retry.next_offset == len(b"boot\nMod Audit loaded\n")
 
 
 # ---- server: stop retried after a survivor ----------------------------------
@@ -707,14 +707,6 @@ def test_a_failed_join_whose_client_died_leaves_the_session_as_it_was(
     assert spawned[0] == spawned[1] == session_mod._client_join_cmd(cfg, 7810, "tst2")
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "join never clears the joining player's own leftover heartbeat, so a "
-        "re-join within HEARTBEAT_MAX_AGE returns ready against a dead client"
-    ),
-)
 def test_a_rejoin_does_not_return_on_the_previous_clients_heartbeat(
     tmp_path, monkeypatch
 ):

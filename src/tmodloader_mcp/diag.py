@@ -56,7 +56,14 @@ _LINE = re.compile(r"^(?P<key>[A-Za-z0-9][A-Za-z0-9-]*): ?(?P<value>.*)\Z")
 #: Lines the mod emits as "this side has none", which must not be mistaken for
 #: a real value. `NONE` is an empty readout; the N/A forms are a side that is
 #: structurally unable to answer, which is different from an empty answer.
-_ABSENT = {"NONE", "N/A (never sent to clients)", "N/A (no local player)"}
+#:
+#: The N/A form is a FAMILY, `N/A (<why>)`, because that is what MOD_CONTRACT.md
+#: promises a mod author. It was a set of the two reasons this mod happened to
+#: write until 2026-12-19, so `N/A (not loaded)` came back as a string - truthy,
+#: and readable as a real value - the moment a mod wrote a third reason. The
+#: same drift `_COUNTER` was rewritten to escape: match the documented shape,
+#: not the examples seen so far. A bare `N/A` has no reason and is not the form.
+_ABSENT = re.compile(r"NONE|N/A \(.+\)")
 
 #: A counter, recognised by the SHAPE OF ITS VALUE rather than by its name.
 #: Parsed to int so a caller can compare rather than string-match, which is
@@ -147,7 +154,7 @@ def parse(text: str) -> dict[str, Any]:
         key = m.group("key")
         value = m.group("value").strip()
 
-        if value in _ABSENT:
+        if _ABSENT.fullmatch(value):
             out[key] = None
             continue
 

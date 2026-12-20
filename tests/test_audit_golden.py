@@ -325,11 +325,6 @@ def test_the_heartbeat_tool_with_nothing_on_disk(install):
 _LIVE_SERVER = "dedServ: True\nworld-ready: True\narmed: True\npolls: 9\n"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="heartbeat tool reads only <mod>-hooks-server.txt, never the "
-    "<mod>-hooks-port<N>-server.txt a current server writes",
-)
 def test_the_heartbeat_tool_finds_a_server_that_writes_its_address(
     install, monkeypatch
 ):
@@ -349,11 +344,6 @@ def test_the_heartbeat_tool_finds_a_server_that_writes_its_address(
     assert (server["present"], server["diagnosis"]) == (True, _ANSWERS)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="diagnose_silence reads only <mod>-hooks-server.txt and calls a live "
-    "addressed server absent",
-)
 def test_diagnose_silence_finds_a_server_that_writes_its_address(install, monkeypatch):
     _freeze_heartbeat_clock(monkeypatch)
     plain = _write(install.save / "biomancy-hooks-server.txt", _LIVE_SERVER, mtime=NOW)
@@ -708,11 +698,6 @@ def test_the_readiness_timeout_with_nothing_on_disk_names_both_server_names(
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="_wait_ready timeout with both heartbeats live but no world says "
-    "'no live heartbeat (missing or stale: [])' and blames the join",
-)
 def test_a_timeout_while_both_sides_are_live_and_loading_says_so(tmp_path, monkeypatch):
     cfg = _config(tmp_path)
     server_hb = cfg.save_dir / "biomancy-hooks-port7810-server.txt"
@@ -1386,7 +1371,11 @@ def test_captures_are_listed_read_and_pruned_by_name_only(install, tmp_path):
         (
             "error: something before the compiler\n",
             (False, 0, 0, False),
-            "build failed: 0 error(s), 0 warning(s)",
+            (
+                "the build stopped before the compiler reported, so nothing is "
+                "known about whether the code compiles. tModLoader said:\n"
+                "error: something before the compiler"
+            ),
         ),
     ],
     ids=["warnings", "errors", "game-open", "not-counts", "no-compiler-line"],
@@ -1416,7 +1405,9 @@ def test_a_timed_out_build_reports_its_own_words(tmp_path, monkeypatch):
         build_mod.subprocess,
         "run",
         lambda *a, **k: SimpleNamespace(
-            stdout="Compilation finished with 0 errors and 0 warnings\n", stderr=""
+            stdout="Compilation finished with 0 errors and 0 warnings\n",
+            stderr="",
+            returncode=0,
         ),
     )
     assert build_mod.build(_config(tmp_path)).summary == (

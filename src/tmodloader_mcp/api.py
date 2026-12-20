@@ -218,6 +218,21 @@ def _dotnet() -> str:
     )
 
 
+def _indexer() -> Path:
+    """The indexer project's directory, in whichever layout this module runs from.
+
+    An installed wheel carries it inside the package (pyproject's wheel
+    force-include); a source checkout has it at tools/ApiIndex, two levels
+    above the package. Looking only at the checkout's path made every
+    installed api_search report the indexer missing.
+    """
+    package = Path(__file__).resolve().parent
+    shipped = package / "ApiIndex"
+    if (shipped / "ApiIndex.csproj").is_file():
+        return shipped
+    return package.parent.parent / "tools" / "ApiIndex"
+
+
 def ensure_index(cfg: Config, *, timeout: float = 300.0) -> Path:
     """The cached index for this install, building it if it is not there.
 
@@ -237,7 +252,7 @@ def ensure_index(cfg: Config, *, timeout: float = 300.0) -> Path:
     if cached.is_file() and cached.stat().st_size > 0:
         return cached
 
-    tool = Path(__file__).resolve().parent.parent.parent / "tools" / "ApiIndex"
+    tool = _indexer()
     if not (tool / "ApiIndex.csproj").is_file():
         raise ApiError(f"the indexer is missing from {tool}")
 

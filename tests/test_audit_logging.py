@@ -252,15 +252,6 @@ def test_a_torn_archive_is_refused_with_its_name(tmp_path, monkeypatch):
 # ---- log_watch: the resume point must not swallow what was never reported --
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=Reproduced,
-    reason=(
-        "logs.py:watch_for returns next_offset at the END of the chunk it read, "
-        "not after the matched line, so a chained watch from that offset never "
-        "sees lines that followed the match and times out on a line on disk"
-    ),
-)
 def test_a_chained_watch_still_sees_the_line_after_the_first_match(tmp_path):
     """The documented chain: watch for one line, then pass `next_offset` to
     watch for the next. When both are already in the log - the usual case for
@@ -322,15 +313,6 @@ def test_a_timed_out_build_says_how_long_it_waited_not_what_failed(monkeypatch):
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=Reproduced,
-    reason=(
-        "build.py:BuildResult.summary renders a failed build as counts only, and "
-        "server.py:BuildOut carries no output field, so build_mod (and restart's "
-        "'build failed' refusal) never shows the compiler's error line"
-    ),
-)
 def test_a_failed_compile_shows_the_caller_the_error_line(monkeypatch):
     """`build failed: 1 error(s), 0 warning(s)` says that something is wrong
     and nothing about what. The file, line and CS code were in the output the
@@ -353,16 +335,6 @@ def test_a_failed_compile_shows_the_caller_the_error_line(monkeypatch):
         raise Reproduced(f"no compiler error line in {failed['summary']!r}")
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=Reproduced,
-    reason=(
-        "build.py:BuildResult.summary turns output with no compiler verdict into "
-        "'build failed: 0 error(s), 0 warning(s)', dropping tModLoader's own "
-        "reason - the zero-error compile failure the timeout fix removed, "
-        "still reachable by every other no-verdict output"
-    ),
-)
 def test_a_build_that_never_reached_the_compiler_says_why(monkeypatch):
     """No success line means the compiler never reported - a missing source
     directory, a launcher error. Reporting that as zero compile errors is

@@ -371,11 +371,6 @@ def test_api_search_reports_truncation_when_matches_were_cut(cfg, monkeypatch):
 # ---- defects -----------------------------------------------------------------
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="heartbeat reads only <mod>-hooks-server.txt, never the "
-    "<mod>-hooks-port<N>-server.txt a port-addressed server writes",
-)
 def test_heartbeat_finds_the_server_heartbeat_a_launched_server_writes(cfg):
     """MOD_CONTRACT.md: "A DEDICATED SERVER writes
     `<mod>-hooks-port<N>-server.txt`", and `launch` always passes `-port`, so
@@ -403,11 +398,6 @@ def test_heartbeat_finds_the_server_heartbeat_a_launched_server_writes(cfg):
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="diagnose_silence reads only <mod>-hooks-server.txt, so a live "
-    "port-addressed server is diagnosed as 'no heartbeat on disk'",
-)
 def test_diagnose_silence_finds_the_server_heartbeat_a_launched_server_writes(cfg):
     def server_line() -> str:
         result = asyncio.run(server_mod.mcp.get_prompt("diagnose_silence", {}))
@@ -542,11 +532,6 @@ def test_log_files_survives_an_archive_that_vanishes_while_it_lists(cfg):
     assert _out("log_files", {})["archived_runs"] in (1, 2)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="inventory.mods str()s every enabled.json entry, so [null, 3] "
-    "reports enabled mods named 'None' and '3' instead of refusing the file",
-)
 def test_an_enabled_list_of_non_names_is_refused_not_invented(cfg):
     """`mods` refuses an `enabled.json` it cannot read - "a mod list exists
     that this cannot read, which needs a human" - and checks it is a list. It
