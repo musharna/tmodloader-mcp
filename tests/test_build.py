@@ -392,8 +392,13 @@ def _verdict_rules(output: str) -> None:
         assert "not a compile failure" in got.summary
     if not has_line:
         assert (got.ok, got.errors, got.warnings) == (False, 0, 0)
-    if not got.ok and not got.game_was_open:
+    if not got.ok and not got.game_was_open and has_line:
         assert f"{got.errors} error(s), {got.warnings} warning(s)" in got.summary
+    if not got.ok and not got.game_was_open and not has_line:
+        # No verdict, so no counts to claim - only what tModLoader said.
+        assert got.summary.startswith("the build stopped before the compiler")
+        assert "error(s)" not in got.summary.splitlines()[0]
+        assert got.output.strip()[-2000:] in got.summary
 
 
 @pytest.mark.parametrize("output", _CORPUS, ids=range(len(_CORPUS)))
@@ -495,6 +500,61 @@ def test_a_finished_build_is_read_from_stdout_and_stderr_together(monkeypatch):
         lambda *a, **k: subprocess.CompletedProcess(a[0], 0, CLEAN, ""),
     )
     assert build.build(_CFG).ok
+
+
+def test_only_a_signal_overrules_the_output_not_an_exit_code(monkeypatch):
+    """A negative returncode is a signal, set by `subprocess`, not the exit
+    code tModLoader uses unreliably - so it alone turns clean output into a
+    failure, and names the signal rather than inventing counts."""
+    for code, name in ((-9, "SIGKILL"), (-200, "signal 200")):
+        monkeypatch.setattr(
+            build.subprocess,
+            "run",
+            lambda *a, code=code, **k: subprocess.CompletedProcess(
+                a[0], code, CLEAN, ""
+            ),
+        )
+        got = build.build(_CFG)
+        assert (got.ok, got.killed_by) == (False, -code)
+        assert got.summary == (
+            f"the build was killed by {name} before it finished, so no .tmod "
+            "from it can be trusted - build again"
+        )
+
+    # Positive control: a non-zero EXIT code still defers to the output.
+    for code in (0, 1, 255):
+        monkeypatch.setattr(
+            build.subprocess,
+            "run",
+            lambda *a, code=code, **k: subprocess.CompletedProcess(
+                a[0], code, CLEAN, ""
+            ),
+        )
+        got = build.build(_CFG)
+        assert (got.ok, got.killed_by) == (True, None)
+
+
+def test_a_failed_summary_carries_the_diagnostics_up_to_a_cap():
+    lines = [
+        f"Foo.cs({n},1): error CS0103: The name 'x{n}' does not exist"
+        for n in range(25)
+    ]
+    got = build.interpret(
+        "\n".join(["Compiling Biomancy.dll", "warning: not a diagnostic", *lines])
+        + "\nCompilation finished with 25 errors and 0 warnings\n"
+    )
+    assert got.summary.splitlines() == [
+        "build failed: 25 error(s), 0 warning(s)",
+        *lines[:20],
+        "... and 5 more",
+    ]
+
+    # Positive control: under the cap, every diagnostic and no "more" line.
+    got = build.interpret(ERRORS)
+    assert got.summary.splitlines() == [
+        "build failed: 1 error(s), 0 warning(s)",
+        "CSC : error CS2001: Source file 'Foo.cs' could not be found.",
+    ]
 
 
 def test_a_timeout_names_the_limit_it_ran_out_of(monkeypatch):

@@ -238,14 +238,7 @@ def test_a_child_processs_output_never_reaches_the_protocol_stdout(which, tmp_pa
                 "server's stdin inherited, so the child can drain JSON-RPC requests",
             ),
         ),
-        pytest.param(
-            "build",
-            marks=pytest.mark.xfail(
-                strict=True,
-                reason="build.py:118 build() runs dotnet.exe with the server's "
-                "stdin inherited, so the child can drain JSON-RPC requests",
-            ),
-        ),
+        "build",
     ],
 )
 def test_a_child_process_cannot_read_the_protocol_stdin(which, tmp_path):
