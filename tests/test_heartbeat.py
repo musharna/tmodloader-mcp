@@ -602,3 +602,31 @@ def test_names_nothing_can_occupy_read_as_absent(tmp_path, make):
     assert "no heartbeat on disk" in heartbeat.diagnose(hb)
     # POSITIVE CONTROL: the same directory holds a heartbeat that does read.
     assert heartbeat.read(_write(tmp_path, CLIENT)).present is True
+
+
+def test_server_file_is_the_one_a_running_server_is_still_writing(tmp_path):
+    """Both names MOD_CONTRACT.md gives a dedicated server can be on disk at
+    once - a pre-address responder's plain file beside a current server's
+    addressed one - and the tool has one `server` slot. The freshest wins,
+    whichever name it carries; no name is preferred by spelling."""
+    # Nothing there: the plain name, which `read` reports absent.
+    assert heartbeat.server_file(tmp_path, "biomancy") == (
+        tmp_path / "biomancy-hooks-server.txt"
+    )
+
+    plain = _write(tmp_path, SERVER, age=600, name="biomancy-hooks-server.txt")
+    addressed = _write(tmp_path, SERVER, name="biomancy-hooks-port7810-server.txt")
+    # Neither a client's heartbeat nor another mod's server is a candidate,
+    # however fresh.
+    _write(tmp_path, SERVER, name="biomancy-hooks-n43n-003f.txt")
+    _write(tmp_path, SERVER, name="othermod-hooks-port7810-server.txt")
+
+    found = heartbeat.server_file(tmp_path, "biomancy")
+    assert found == addressed
+    assert heartbeat.read(found).live is True
+
+    # The other way round: the plain file is the live one.
+    stamp = time.time() - 600
+    os.utime(addressed, (stamp, stamp))
+    os.utime(plain, None)
+    assert heartbeat.server_file(tmp_path, "biomancy") == plain
