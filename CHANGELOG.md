@@ -26,7 +26,7 @@ keeping, not because they broke a released API.
   stop. So after a compile error the retry refused with "no session to
   restart", and `launch`, which that refusal names, loads the configured world
   rather than the one under test. The settings now survive a failed build or a
-  failed relaunch until a `restart` succeeds or `stop` is called.
+  failed relaunch until a `restart` succeeds, or `stop` or `launch` is called.
 - **`tmodloader-mcp --help` prints usage, and an unknown argument exits 2.**
   The command line was ignored, so both started the stdio server, which waits
   on stdin and prints nothing.

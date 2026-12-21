@@ -686,6 +686,37 @@ def test_a_stop_ends_what_a_failed_restart_left_to_retry(
     assert launched == before
 
 
+def test_a_launch_that_failed_ends_what_a_failed_restart_left_to_retry(
+    tmp_path, monkeypatch
+):
+    """`launch` is a new choice of settings, even when it does not come up.
+    After it, `restart` must not go back to the world the caller had moved on
+    from: with nothing running and nothing kept, it refuses."""
+    down = session_mod.SessionError("no live heartbeat within 1s")
+    # The last outcome is a launch that works: nothing but the refusal may stop it.
+    _, launched = _restartable(
+        tmp_path, monkeypatch, launches=[down, None, down, down, None]
+    )
+    tested, other = r"C:\Worlds\UnderTest.wld", r"C:\Worlds\Other.wld"
+
+    # Positive control: with no `launch` in between, the retry comes up on the
+    # settings the failed restart kept.
+    with pytest.raises(ToolError, match="no live heartbeat"):
+        server_mod.restart()
+    assert server_mod.restart()["world"] == tested
+
+    with pytest.raises(ToolError, match="no live heartbeat"):
+        server_mod.restart()
+    with pytest.raises(ToolError, match="no live heartbeat"):
+        server_mod.launch(world=other)
+    before = list(launched)
+    assert before[-1][-1] == other
+
+    with pytest.raises(ToolError, match="no session to restart"):
+        server_mod.restart()
+    assert launched == before
+
+
 # ---- session.join: a retry after a join that failed -------------------------
 
 

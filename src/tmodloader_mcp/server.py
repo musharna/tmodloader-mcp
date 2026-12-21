@@ -97,8 +97,9 @@ _last_world: str | None = None
 #: so a restart that stopped the game and then failed can be called again.
 #: Not `_session`: that says what is RUNNING and owns its processes, and after
 #: the stop nothing is. One variable for both facts lost the settings the
-#: moment the game was down. Read only while `_session` is None, and dropped by
-#: `stop`, which ends the session rather than interrupting it.
+#: moment the game was down. Read only while `_session` is None, and only a
+#: retry of that same restart may find it: `stop` ends the session and `launch`
+#: chooses new settings, so each drops it, whether or not the launch comes up.
 _relaunch: tuple[str, int, str, str | None] | None = None
 
 
@@ -562,7 +563,7 @@ def launch(
     fresh-but-not-ready one means it is still loading — and checking only
     existence conflates them.
     """
-    global _session
+    global _session, _relaunch
 
     if _session is not None:
         raise RuntimeError(
@@ -572,6 +573,7 @@ def launch(
 
     global _last_world
 
+    _relaunch = None
     _session = session_mod.launch(
         _cfg(), mode, port=port, player=player, world=world, timeout=timeout
     )
@@ -1619,7 +1621,7 @@ def restart(
     THE ONE EXCEPTION IS A RESTART THAT FAILED AFTER ITS STOP — a build with a
     compile error, a relaunch that never became ready. The game is down but its
     settings are kept, so fix the cause and call `restart` again; `killed_pids`
-    is then empty. `stop` drops them.
+    is then empty. `stop` and `launch` drop them, even a `launch` that fails.
     """
     global _session, _relaunch
 
