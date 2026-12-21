@@ -21,6 +21,17 @@ keeping, not because they broke a released API.
 
 ### Fixed
 
+- **`restart` can be called again after it failed.** It stops the game before
+  it builds, and it forgot the session's mode, port, player and world at the
+  stop. So after a compile error the retry refused with "no session to
+  restart", and `launch`, which that refusal names, loads the configured world
+  rather than the one under test. The settings now survive a failed build or a
+  failed relaunch until a `restart` succeeds or `stop` is called.
+- **`tmodloader-mcp --help` prints usage, and an unknown argument exits 2.**
+  The command line was ignored, so both started the stdio server, which waits
+  on stdin and prints nothing.
+- **A refused `capture://` read says why**, as `read_capture` does. The client
+  saw only "Error creating resource from template".
 - **`api_search` from an installed package can find its indexer.** The wheel
   shipped the Python package only, and the indexer was looked up at
   `tools/ApiIndex` above it, a path only a source checkout has. So every

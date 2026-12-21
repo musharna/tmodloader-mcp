@@ -546,12 +546,6 @@ def test_a_port_outside_tcp_range_is_refused_before_anything_starts(
         assert games == [], f"port {port} started a game before being refused"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="the capture:// resource is not wrapped in _surfaces_refusals, so a "
-    "CaptureError reaches the client as 'Error creating resource from "
-    "template' with the reason withheld; read_capture says why",
-)
 def test_the_capture_resource_says_why_it_refuses(served):
     stem = artifacts_for("Yours", "n43n").shot[: -len(".png")]
     name = f"{stem}-001-topleft.png"
@@ -575,6 +569,25 @@ def test_the_capture_resource_says_why_it_refuses(served):
         f"masked: the client reads only {str(refused.value)!r}"
     )
     assert "'yours-diag.txt' is not a capture name" in str(refused.value)
+
+
+def test_the_capture_resource_still_masks_a_genuine_bug(served, monkeypatch):
+    """Surfacing refusals must not unmask crashes: a KeyError is not in
+    `_REFUSALS`, so the client gets the URI and none of the exception's text."""
+
+    def broken(*_args):
+        raise KeyError("a genuine bug")
+
+    # Positive control: a refusal from the same reader does reach the client.
+    with pytest.raises(ResourceError, match="is not a capture name") as refused:
+        asyncio.run(server_mod.mcp.read_resource("capture://yours-diag.txt"))
+    assert not isinstance(refused.value, UnexpectedResourceError)
+
+    monkeypatch.setattr(server_mod.captures_mod, "read", broken)
+    with pytest.raises(UnexpectedResourceError) as crashed:
+        asyncio.run(server_mod.mcp.read_resource("capture://yours-diag.txt"))
+    assert "a genuine bug" not in str(crashed.value)
+    assert isinstance(crashed.value.__cause__, KeyError)
 
 
 def test_the_refusal_helper_tells_a_masked_crash_from_a_refusal(served, monkeypatch):

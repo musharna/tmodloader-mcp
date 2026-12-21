@@ -91,11 +91,6 @@ def test_bare_invocation_runs_the_stdio_server_exactly_once(monkeypatch, run_cal
     assert run_calls == [((), {})]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="server.py:1841 main() ignores argv: `tmodloader-mcp --help` starts "
-    "the stdio server and blocks on stdin instead of printing usage",
-)
 def test_help_prints_usage_and_exits_without_serving(monkeypatch, run_calls, capsys):
     # Positive control: the bare command still serves.
     monkeypatch.setattr(sys, "argv", ["tmodloader-mcp"])
@@ -113,11 +108,6 @@ def test_help_prints_usage_and_exits_without_serving(monkeypatch, run_calls, cap
     assert "usage" in out.lower()
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="server.py:1841 main() ignores argv: an unknown flag is accepted "
-    "silently and the server starts; nothing exits 2 or names the flag",
-)
 def test_an_unknown_flag_exits_2_on_stderr_without_serving(
     monkeypatch, run_calls, capsys
 ):
@@ -135,6 +125,24 @@ def test_an_unknown_flag_exits_2_on_stderr_without_serving(
     assert exited.value.code == 2
     assert out == ""
     assert "--no-such-flag" in err
+
+
+def test_the_real_command_prints_its_usage_and_exits():
+    """The same parse in a real interpreter, where `sys.argv` and stdout are
+    the ones a shell gives it. An unparsed `--help` would serve the empty
+    stdin instead: also exit 0, but with nothing on stdout."""
+    ran = subprocess.run(
+        [sys.executable, "-m", "tmodloader_mcp.server", "--help"],
+        check=False,
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+
+    assert ran.returncode == 0, ran.stderr
+    assert ran.stdout.startswith("usage: tmodloader-mcp [-h]")
+    assert "TMODLOADER_*" in ran.stdout
 
 
 # ---- the stdio pair: what child processes can touch -------------------------

@@ -26,6 +26,7 @@ import asyncio
 import json
 import os
 import re
+import sys
 import tomllib
 from pathlib import Path
 
@@ -493,6 +494,8 @@ def test_contradicting_mod_source_paths_stop_the_server_starting(
 
     started = []
     monkeypatch.setattr(server_mod.mcp, "run", lambda *a, **k: started.append(a))
+    # `main` parses its command line, and pytest's is not one it accepts.
+    monkeypatch.setattr(sys, "argv", ["tmodloader-mcp"])
     with pytest.raises(config_mod.ConfigError):
         server_mod.main()
     assert started == []
