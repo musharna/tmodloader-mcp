@@ -240,6 +240,15 @@ keeping, not because they broke a released API.
   unreadable, and `launch`'s "no world to load" refusal lost its list of
   worlds. That world is now listed after every world whose age is known, and
   worlds with the same modification time are ordered by name.
+- **`wait_until` refuses a negative `poll` by name, before asking the game.**
+  It used to take a whole diag first, then fail with Python's "sleep length
+  must be non-negative" - or accept the value, when the first reading matched.
+- **`wait_until` names the side it asked when a field does not exist.** A
+  misspelled field on the client was reported as "the server reports no field
+  named ...", because a client's dump has a `side` line too.
+- **Waiting for a reply file to appear no longer runs past its timeout.** The
+  wait slept a fixed half second however little time was left, so a 0.1s
+  timeout took 0.5s.
 - **An `enabled.json` saved with a UTF-8 byte order mark is read.** Notepad
   and PowerShell 5 write one and tModLoader reads past it, but `inventory`
   called the file "not valid JSON" and failed.

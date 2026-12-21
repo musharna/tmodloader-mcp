@@ -415,11 +415,6 @@ def _diag_reading(calls: list, vats: int):
     return diag
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="Session.wait_until(poll<0) runs one diag, then leaks sleep's ValueError",
-)
 def test_a_negative_wait_until_poll_is_refused_before_the_game_is_asked(
     tmp_path, monkeypatch
 ):

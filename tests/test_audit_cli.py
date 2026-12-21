@@ -349,11 +349,6 @@ CLIENT_DUMP = {"side": "client netmode=1", "items": 1, "world-ready": True}
 SERVER_DUMP = {"side": "server netmode=2", "items": 1, "world-ready": True}
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="session.py:822 an unknown wait_until field on the CLIENT is "
-    "reported as 'the server reports no field', because every dump has `side`",
-)
 def test_an_unknown_field_on_the_client_is_not_blamed_on_the_server(
     monkeypatch, tmp_path
 ):
@@ -394,11 +389,6 @@ def test_wait_until_refuses_a_bad_operator_before_polling(monkeypatch, tmp_path)
     assert calls == []
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="session.py:1714 wait_until(poll<0) polls the game once, then fails "
-    "with Python's 'sleep length must be non-negative', never naming `poll`",
-)
 def test_wait_until_refuses_a_negative_poll_by_name_before_polling(
     monkeypatch, tmp_path
 ):

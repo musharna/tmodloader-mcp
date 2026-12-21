@@ -657,7 +657,7 @@ _PROBE = textwrap.dedent(
                      published.tagged_replies],
         "diag": [list(diag.parse(dump).items()), diag.sections(dump)],
         "unknown_field": session._unknown_field_message(
-            "nope", {"zeta": 1, "alpha": 2, "side": "s", "Mid": 3}
+            "nope", {"zeta": 1, "alpha": 2, "side": "s", "Mid": 3}, server=True
         ),
         "pids": sorted(session.parse_pids("12 a\\r\\n7\\r\\n12 b\\r\\nx 9\\r\\n")),
         "tokens": [triggers.player_token(n) for n in
