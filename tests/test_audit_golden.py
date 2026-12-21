@@ -627,11 +627,6 @@ def test_a_world_argument_that_is_not_a_wld_file_is_named(tmp_path):
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="world_problem's example Windows path renders with doubled "
-    "backslashes (raw string written with escapes)",
-)
 def test_the_wsl_path_refusal_shows_a_windows_path_as_windows_spells_it():
     # POSITIVE CONTROL: a Windows path is accepted.
     assert session_mod.world_problem(r"C:\Worlds\Alpha.wld") is None

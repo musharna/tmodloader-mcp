@@ -513,11 +513,6 @@ class _Spawned(Exception):
     """Raised in place of starting the game, once its command line is seen."""
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="launch() never checks `port`: 70000 (or 0, -1) is handed to the "
-    "server, which can never become ready, and the wait blames the heartbeat",
-)
 def test_a_port_outside_tcp_range_is_refused_before_anything_starts(
     served, monkeypatch
 ):
