@@ -432,12 +432,6 @@ def test_clearing_stale_artifacts_removes_only_this_sessions_own(tmp_path):
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="_is_ours_to_clear compares with str.casefold, so 'Straße' claims "
-    "and deletes a request for 'STRASSE' that the mod (OrdinalIgnoreCase) "
-    "holds for another client",
-)
 def test_cleanup_leaves_a_request_the_mod_would_not_give_this_player(tmp_path):
     """Measured on the mod: DevCommands.Parse("diag@STRASSE").IsFor("Straße")
     is False, and .IsFor on "straße" vs "Straße" is True."""
@@ -455,13 +449,6 @@ def test_cleanup_leaves_a_request_the_mod_would_not_give_this_player(tmp_path):
     assert trigger.read_text() == "diag@STRASSE"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=TriggerError,
-    reason="Session._names resolves a target to the session's own player by "
-    "str.casefold, so ask(target='STRASSE') from 'Straße' waits at its own "
-    "reply file while client STRASSE answers into its own",
-)
 def test_a_reply_is_awaited_where_the_mods_addressee_writes_it(tmp_path, monkeypatch):
     cfg = _cfg(tmp_path)
     cfg.artifact(cfg.artifacts.commands, server=False).write_text(

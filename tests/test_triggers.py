@@ -303,6 +303,35 @@ def test_parse_follows_dotnets_whitespace_and_casing(payload, expected):
     assert triggers.parse(payload) == expected
 
 
+@pytest.mark.parametrize(
+    ("target", "local", "same"),
+    [
+        ("N43N", "n43n", True),
+        ("PORT7810", "port7810", True),
+        ("straße", "STRAßE", True),
+        ("σ", "ς", True),
+        ("\u1fb3", "\u1fbc", True),  # simple uppercase only: upper() is two letters
+        ("\U00010428", "\U00010400", True),  # outside the 16-bit range
+        ("someone", "n43n", False),
+        ("STRASSE", "Straße", False),
+        ("\u1e9e", "ß", False),
+        ("\ufb01", "FI", False),
+        ("\u212a", "k", False),
+        ("\u0131", "I", False),
+        ("\u0130", "i", False),
+        ("\u017f", "S", False),
+    ],
+)
+def test_two_spellings_are_one_address_exactly_when_the_mod_says_so(
+    target, local, same
+):
+    """Each answer is what the real `DevRequest.IsFor` gave on .NET 8 with ICU;
+    `DevCommandsTests.TwoSpellingsAreOneAddress` holds the same table on that
+    side."""
+    assert triggers.same_address(target, local) is same
+    assert triggers.same_address(local, target) is same
+
+
 def test_a_target_the_game_would_hear_intact_is_not_refused():
     """The cost of the model trimming more than the game does: `compose` read
     `diag@bob\\x1f` back as addressed to `bob` and refused a payload the game

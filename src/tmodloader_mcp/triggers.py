@@ -82,6 +82,40 @@ def _dotnet_lower(text: str) -> str:
     return "".join(c if c == "\u0130" else c.lower() for c in text)
 
 
+def _dotnet_ordinal_fold(text: str) -> str:
+    """`text` with case folded as .NET's `StringComparison.OrdinalIgnoreCase` does.
+
+    One character to one character: its SIMPLE uppercase. `str.casefold` is the
+    full Unicode folding, which also expands (`ß` to `ss`), so it calls names
+    equal that the mod holds apart. `str.upper` expands too, and where it does
+    the simple mapping, if there is one, is the titlecase (`ᾳ` to `ᾼ`).
+
+    U+0131 and U+017F are the two .NET excludes by hand, so that `ı` is not `I`
+    and `ſ` is not `S`. Compared with .NET 8 over every code point: the same
+    characters are equal on both sides, with none left over.
+    """
+
+    def upper(char: str) -> str:
+        if char in "\u0131\u017f":
+            return char
+        for mapped in (char.upper(), char.title()):
+            if len(mapped) == 1:
+                return mapped
+        return char
+
+    return "".join(map(upper, text))
+
+
+def same_address(left: str, right: str) -> bool:
+    """Whether the mod takes two spellings for one addressee.
+
+    `DevRequest.IsFor` decides who a request is for, with `OrdinalIgnoreCase`.
+    Every place this side asks the same question asks it here, because a looser
+    answer deletes, or waits on, a request that belongs to somebody else.
+    """
+    return _dotnet_ordinal_fold(left) == _dotnet_ordinal_fold(right)
+
+
 def _dotnet_utf8(name: str) -> bytes:
     """`name` as the bytes .NET's `Encoding.UTF8.GetBytes` gives for it.
 

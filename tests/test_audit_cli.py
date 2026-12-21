@@ -164,6 +164,10 @@ cfg = config.Config(
 )
 if which == "pid_table":
     got = {str(k): v for k, v in session._pid_table(cfg).items()}
+elif which == "taskkill":
+    held = session.Session(cfg=cfg, mode="server_client", port=7810, player="n43n",
+                           started={4808})
+    got = session.stop(cfg, held, settle=30.0)
 else:
     res = build.build(cfg, timeout=30)
     got = {"ok": res.ok, "errors": res.errors, "warnings": res.warnings}
@@ -185,6 +189,12 @@ _FAKE_BODY = {
         echo "Compilation finished with 0 errors and 2 warnings"
     """,
 }
+
+#: `stop` asks PowerShell for the table before and after its taskkill, so this
+#: one reports the game until the fake taskkill has run.
+_TABLE_UNTIL_KILLED = """\
+    [ -e "$(dirname "$0")/killed" ] || printf '4808 133700000000000001\\r\\n'
+"""
 
 _EXPECTED_GOT = {
     "pid_table": {"4808": "133700000000000001"},
@@ -227,20 +237,7 @@ def test_a_child_processs_output_never_reaches_the_protocol_stdout(which, tmp_pa
     assert "LEAK-ON-STDERR" not in done.stderr
 
 
-@pytest.mark.parametrize(
-    "which",
-    [
-        pytest.param(
-            "pid_table",
-            marks=pytest.mark.xfail(
-                strict=True,
-                reason="session.py:248 _pid_table runs powershell.exe with the "
-                "server's stdin inherited, so the child can drain JSON-RPC requests",
-            ),
-        ),
-        "build",
-    ],
-)
+@pytest.mark.parametrize("which", ["pid_table", "build"])
 def test_a_child_process_cannot_read_the_protocol_stdin(which, tmp_path):
     """`launch` and `join` spawn with stdin=DEVNULL and a test pins it. These
     two sites run a Windows binary through WSL interop with fd 0 inherited, so
@@ -257,6 +254,35 @@ def test_a_child_process_cannot_read_the_protocol_stdin(which, tmp_path):
     assert result["got"] == _EXPECTED_GOT[which]
 
     assert Path(f"{fake}.stdin").read_text() == ""
+    assert result["stdin_left"] == _REQUEST
+
+
+def test_taskkill_cannot_read_the_protocol_stdin(tmp_path):
+    """`stop`'s other Windows child, with the same fd 0 on offer."""
+    _shell_script(tmp_path / "powershell.exe", _TABLE_UNTIL_KILLED)
+    kill = _shell_script(
+        tmp_path / "taskkill.exe",
+        """\
+        cat > "$0.stdin"
+        echo "$@" > "$0.argv"
+        touch "$(dirname "$0")/killed"
+        """,
+    )
+    done = subprocess.run(
+        [sys.executable, "-c", _CHILD, "taskkill", str(tmp_path)],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert done.returncode == 0, done.stderr
+    result = json.loads(done.stdout.removeprefix("RESULT "))
+
+    # Positive control: the kill was issued, and the table then showed it done.
+    assert Path(f"{kill}.argv").read_text() == "/F /PID 4808\n"
+    assert result["got"] == [4808]
+
+    assert Path(f"{kill}.stdin").read_text() == ""
     assert result["stdin_left"] == _REQUEST
 
 

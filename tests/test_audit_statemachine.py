@@ -310,6 +310,41 @@ def test_a_failed_join_can_be_retried_and_the_retry_is_recorded_once(
     assert session.started == set()
 
 
+def test_a_join_refuses_a_duplicate_only_where_the_mod_sees_one(monkeypatch, tmp_path):
+    """`STRASSE` and `Straße` are two clients to the mod, with two tokens, so
+    one may join the other's session. Casefold called the second a duplicate."""
+    cfg, session, windows = _joinable(monkeypatch, tmp_path, spawns=[{6100}, {6200}])
+    windows.on_spawn = _client_writes_its_heartbeat(cfg)
+    session.player = "Straße"
+
+    session_mod.join(cfg, session, "STRASSE", timeout=5.0)
+    assert session.joined == ["STRASSE"]
+
+    # POSITIVE CONTROL: a difference of case alone is still the same client.
+    with pytest.raises(session_mod.SessionError, match="already in this session"):
+        session_mod.join(cfg, session, "straße", timeout=5.0)
+    assert session.joined == ["STRASSE"]
+
+
+def test_a_slot_held_for_a_joined_client_is_named_as_this_sessions_own(tmp_path):
+    """`stop` releases it, so the message must not say it may be another
+    session's, nor name `launch`, which knows no joined clients."""
+    cfg = FakeCfg(tmp_path)
+    session = _running_session(cfg)
+    session.joined.append("tst2")
+    trigger = cfg.artifact(cfg.artifacts.trigger, server=False)
+
+    trigger.write_text("diag@TST2", encoding="utf-8")
+    message = session._busy_message(trigger, 1.0)
+    assert "this session's own joined client ('tst2')" in message
+    assert "no client of that name is polling" in message
+    assert "`stop` clears a pending request addressed to this session" in message
+
+    # POSITIVE CONTROL: a client it never had is still not claimed.
+    trigger.write_text("diag@stranger", encoding="utf-8")
+    assert "will not delete it" in session._busy_message(trigger, 1.0)
+
+
 def test_a_join_does_not_return_on_the_heartbeat_an_earlier_join_left(
     monkeypatch, tmp_path
 ):
@@ -369,14 +404,6 @@ def test_a_join_clears_only_the_joining_players_own_files(monkeypatch, tmp_path)
     assert commands.exists()
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "stop() releases a pending trigger addressed to the session's own "
-        "player but not one addressed to a client it joined, so the slot "
-        "stays wedged after that client is killed"
-    ),
-)
 def test_stop_releases_a_pending_request_addressed_to_a_joined_client(
     monkeypatch, tmp_path
 ):

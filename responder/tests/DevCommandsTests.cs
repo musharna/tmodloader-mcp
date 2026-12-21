@@ -200,6 +200,32 @@ namespace TModLoaderMcp.DevBridge.Tests
 		}
 
 		/// <summary>
+		/// Which spellings are one addressee, on the letters where case rules
+		/// disagree. The harness asks the same question before it deletes or
+		/// waits on a request; its table is tests/test_triggers.py
+		/// test_two_spellings_are_one_address_exactly_when_the_mod_says_so.
+		/// </summary>
+		[Theory]
+		[InlineData("N43N", "n43n", true)]
+		[InlineData("PORT7810", "port7810", true)]
+		[InlineData("stra\u00dfe", "STRA\u00dfE", true)]
+		[InlineData("\u03c3", "\u03c2", true)]
+		[InlineData("\u1fb3", "\u1fbc", true)]
+		[InlineData("\U00010428", "\U00010400", true)]
+		[InlineData("someone", "n43n", false)]
+		[InlineData("STRASSE", "Stra\u00dfe", false)]
+		[InlineData("\u1e9e", "\u00df", false)]
+		[InlineData("\ufb01", "FI", false)]
+		[InlineData("\u212a", "k", false)]
+		[InlineData("\u0131", "I", false)]
+		[InlineData("\u0130", "i", false)]
+		[InlineData("\u017f", "S", false)]
+		public void TwoSpellingsAreOneAddress(string target, string local, bool same) {
+			Assert.Equal(same, DevCommands.Parse("diag@" + target).IsFor(local));
+			Assert.Equal(same, DevCommands.Parse("diag@" + local).IsFor(target));
+		}
+
+		/// <summary>
 		/// THE POINT OF ADDRESSING. Two clients share one trigger file; the wrong
 		/// one must decline, or it answers as the wrong player and destroys a
 		/// request its owner never saw.

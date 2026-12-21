@@ -642,7 +642,7 @@ def trigger(
         target: Address the request to one player by name. Every request is
             already addressed to this session's own player by default, so pass
             this only to ask a DIFFERENT client — one another session drives on
-            the same machine.
+            the same machine. Ignored with `server`, which is not a player.
         argument: Only some commands read one — `commands` says which. Passing
             one to a command that takes none is refused here, because the mod
             would refuse it too and that costs a round trip.
@@ -745,7 +745,7 @@ def diag(
 
     Args:
         server: Read the dedicated server's view instead of the client's.
-        target: Address a specific client by name.
+        target: Address a specific client by name. Ignored with `server`.
         timeout: Seconds for the WHOLE call — the reply and then the dump it
             promises, out of one budget rather than one each. A large world
             takes longer.
@@ -816,7 +816,7 @@ def wait_until(
             type the field actually reads as. Omitted for `changed`, which
             baselines on its first reading.
         server: Watch the dedicated server's view instead of the client's.
-        target: Watch a specific client by name.
+        target: Watch a specific client by name. Ignored with `server`.
         timeout: Seconds for the WHOLE call, spent across every poll rather
             than granted to each.
         poll: Seconds between polls.

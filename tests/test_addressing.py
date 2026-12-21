@@ -2256,3 +2256,57 @@ def test_a_png_mid_write_under_a_share_lock_is_waited_out_not_crashed(
     sess._await_png(drop, timeout=5.0, what="shot PNG")
 
     assert denials["left"] == 0, "the reader never hit the share lock at all"
+
+
+def test_a_server_request_with_a_target_is_written_to_the_servers_own_address(
+    cfg, monkeypatch
+):
+    """The payload, not only the reply path: `diag@tst2` on the server's
+    trigger is a request no server matches, and it holds the slot for good."""
+    _publish(cfg, server=True)
+    written = []
+
+    def claim(trigger, payload):
+        written.append((trigger, payload))
+        cfg.artifact(
+            artifacts_for_server(cfg.mod_name, session.port).result, server=True
+        ).write_text("ok")
+
+    monkeypatch.setattr(session_mod, "_claim_atomically", claim)
+    trigger = cfg.artifact(cfg.artifacts.trigger, server=True)
+
+    session = Session(cfg=cfg, mode="server_client", port=7810, player=SELF)
+    session.ask("diag", server=True, timeout=5.0)
+    session.ask("diag", server=True, target=OTHER, timeout=5.0)
+    assert written == [(trigger, "diag@port7810")] * 2
+
+    # A session with no address for its server sends the untargeted request it
+    # always did, rather than one addressed to a player.
+    written.clear()
+    session = Session(cfg=cfg, mode="server_client", port=0, player=SELF)
+    session.ask("diag", server=True, target=OTHER, timeout=5.0)
+    assert written == [(trigger, "diag")]
+
+
+@pytest.mark.parametrize("timeout", [-1.0, 0.0, session_mod.CLAIM_POLL / 2])
+def test_a_budget_no_reply_could_fit_in_writes_nothing(sess, cfg, monkeypatch, timeout):
+    """`_claim` needs CLAIM_POLL left over to wait at all, so each of these
+    always ended in an error - with the request already on the trigger."""
+    _publish(cfg)
+    written = []
+
+    def claim(trigger, payload):
+        written.append(payload)
+        cfg.artifact(artifacts_for(cfg.mod_name, SELF).result, server=False).write_text(
+            "ok"
+        )
+
+    monkeypatch.setattr(session_mod, "_claim_atomically", claim)
+
+    with pytest.raises(TriggerError, match="the request was not sent"):
+        sess.ask("diag", timeout=timeout)
+    assert written == []
+
+    # POSITIVE CONTROL: the same call with a budget is sent and answered.
+    assert sess.ask("diag", timeout=5.0).text == "ok"
+    assert written == [f"diag@{SELF}"]

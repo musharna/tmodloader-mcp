@@ -566,11 +566,6 @@ def _answer_like_the_game(cfg: FakeCfg, reply: str, timeout: float) -> threading
     return thread
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="ask(timeout<0) writes the request to the trigger, then reports failure",
-)
 def test_a_negative_ask_timeout_is_refused_before_the_request_is_written(tmp_path):
     """`ask("give", argument="dirt", timeout=-1)` claims the trigger - the
     request is now on disk where the game will serve it - and only then

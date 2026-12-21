@@ -511,15 +511,6 @@ def test_join_keeps_hold_of_the_client_it_spawns(tmp_path, monkeypatch):
 # ---- bugs: text decoded with the locale codec, strictly --------------------
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=UnicodeDecodeError,
-    reason=(
-        "session._pid_table decodes PowerShell output strictly in the locale "
-        "codec: one OEM-code-page byte raises UnicodeDecodeError instead of "
-        "returning None"
-    ),
-)
 def test_a_pid_query_with_undecodable_output_reads_as_a_broken_query(tmp_path):
     """`_pid_table` (session.py:248) runs PowerShell with `text=True` and no
     `encoding`/`errors`, the call `-X warn_default_encoding` flags. Its
