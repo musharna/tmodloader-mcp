@@ -21,6 +21,17 @@ keeping, not because they broke a released API.
 
 ### Fixed
 
+- **`restart` can be called again after it failed.** It stops the game before
+  it builds, and it forgot the session's mode, port, player and world at the
+  stop. So after a compile error the retry refused with "no session to
+  restart", and `launch`, which that refusal names, loads the configured world
+  rather than the one under test. The settings now survive a failed build or a
+  failed relaunch until a `restart` succeeds, or `stop` or `launch` is called.
+- **`tmodloader-mcp --help` prints usage, and an unknown argument exits 2.**
+  The command line was ignored, so both started the stdio server, which waits
+  on stdin and prints nothing.
+- **A refused `capture://` read says why**, as `read_capture` does. The client
+  saw only "Error creating resource from template".
 - **`api_search` from an installed package can find its indexer.** The wheel
   shipped the Python package only, and the indexer was looked up at
   `tools/ApiIndex` above it, a path only a source checkout has. So every
@@ -240,6 +251,15 @@ keeping, not because they broke a released API.
   unreadable, and `launch`'s "no world to load" refusal lost its list of
   worlds. That world is now listed after every world whose age is known, and
   worlds with the same modification time are ordered by name.
+- **`wait_until` refuses a negative `poll` by name, before asking the game.**
+  It used to take a whole diag first, then fail with Python's "sleep length
+  must be non-negative" - or accept the value, when the first reading matched.
+- **`wait_until` names the side it asked when a field does not exist.** A
+  misspelled field on the client was reported as "the server reports no field
+  named ...", because a client's dump has a `side` line too.
+- **Waiting for a reply file to appear no longer runs past its timeout.** The
+  wait slept a fixed half second however little time was left, so a 0.1s
+  timeout took 0.5s.
 - **An `enabled.json` saved with a UTF-8 byte order mark is read.** Notepad
   and PowerShell 5 write one and tModLoader reads past it, but `inventory`
   called the file "not valid JSON" and failed.
@@ -346,6 +366,31 @@ keeping, not because they broke a released API.
   Python.** On 3.14 it read as "there is no capture called ..." and on 3.12
   and 3.13 as "cannot be looked up"; it is now "cannot be looked up"
   everywhere.
+- **A request is matched to a client the way the mod matches it.** This side
+  compared names with `str.casefold`, which makes `Straße` and `STRASSE` one
+  name; the mod holds them apart. So `launch` and `stop` could delete the other
+  client's pending request, `trigger`/`diag`/`shot` could wait at the wrong
+  client's reply file, and `join` refused the second as a duplicate.
+- **`server` together with `target` no longer jams the dedicated server.** The
+  request went out addressed to the player, which no server answers or removes,
+  so it timed out and blocked every later server-side request. It now goes to
+  the server; `target` is ignored there, as the reply path already did.
+- **A `timeout` too short for any reply is refused before the request is
+  sent.** `trigger("give", ..., timeout=-1)` wrote the request, reported
+  failure, and left the game to carry it out. Anything under 0.1s, zero and
+  negatives included, now writes nothing.
+- **`stop` releases a pending request addressed to a client it brought in with
+  `join`,** not only one addressed to the session's own player. The leftover
+  held the shared trigger against every later request.
+- **A process query that fails on a localised Windows is reported as a failed
+  query.** One accented character in PowerShell's error text escaped as
+  `UnicodeDecodeError`. The query and `taskkill` also no longer share the
+  server's stdin, where they could swallow an MCP client's requests.
+- **`launch` refuses a port outside 1-65535 before anything starts.** `0`,
+  `-1` or `70000` was handed to the server, which can never become ready on
+  it, so the call waited out its whole timeout and then blamed the heartbeat.
+- The refusal of a WSL world path shows its example Windows path with single
+  backslashes, as Windows spells it, instead of doubled ones.
 
 ## [0.8.0] - 2026-11-19
 

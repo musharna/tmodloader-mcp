@@ -529,14 +529,6 @@ def _failed_build() -> build_mod.BuildResult:
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=ToolError,
-    reason=(
-        "restart drops the session (mode/port/player/world) before building, "
-        "so after a failed build the retry refuses 'no session to restart'"
-    ),
-)
 def test_restart_can_be_retried_after_its_own_build_failed(tmp_path, monkeypatch):
     """The loop `restart` exists for is edit, restart, read the compile error,
     edit, restart. The first restart stops the game and then fails the build
@@ -595,6 +587,134 @@ def test_restart_can_be_retried_after_its_own_build_failed(tmp_path, monkeypatch
     assert out["world"] == tested
     assert out["built"] is True
     assert out["started_pids"] == [9001]
+
+
+def _restartable(tmp_path, monkeypatch, *, launches):
+    """A session on `UnderTest.wld`, a build that works, and a `launch` that
+    takes its outcomes from `launches`: an exception to raise, or None to come
+    up. Returns the stops and launches seen."""
+    cfg = _config(tmp_path, world=r"C:\Worlds\Configured.wld")
+    tested = r"C:\Worlds\UnderTest.wld"
+    monkeypatch.setattr(server_mod, "_cfg", lambda: cfg)
+    monkeypatch.setattr(server_mod, "_last_world", tested)
+    monkeypatch.setattr(
+        server_mod,
+        "_session",
+        Session(
+            cfg=cfg,
+            mode="server_client",
+            port=7811,
+            player="tst9",
+            world=tested,
+            started={4808},
+        ),
+    )
+    stopped: list[list[int]] = []
+    launched: list[tuple] = []
+    outcomes = iter(launches)
+
+    def fake_stop(_cfg, session, **_kwargs):
+        stopped.append(sorted(session.started))
+        return sorted(session.started)
+
+    def fake_launch(cfg_, mode, *, port, player, world, timeout):
+        launched.append((mode, port, player, world))
+        failure = next(outcomes)
+        if failure is not None:
+            raise failure
+        return Session(
+            cfg=cfg_, mode=mode, port=port, player=player, world=world, started={9001}
+        )
+
+    monkeypatch.setattr(server_mod.session_mod, "stop", fake_stop)
+    monkeypatch.setattr(server_mod.session_mod, "launch", fake_launch)
+    monkeypatch.setattr(
+        server_mod.build_mod_impl, "build", lambda _cfg, *, timeout: _ok_build()
+    )
+    return stopped, launched
+
+
+def test_restart_can_be_retried_after_its_own_relaunch_failed(tmp_path, monkeypatch):
+    """The other way to fail after the stop: the build is fine and the game
+    never becomes ready. The retry relaunches the same session, and stops
+    nothing, because nothing of this session's is running."""
+    stopped, launched = _restartable(
+        tmp_path,
+        monkeypatch,
+        launches=[session_mod.SessionError("no live heartbeat within 1s"), None],
+    )
+    tested = ("server_client", 7811, "tst9", r"C:\Worlds\UnderTest.wld")
+
+    with pytest.raises(ToolError, match="no live heartbeat within 1s"):
+        server_mod.restart()
+    assert server_mod.status()["running"] is False
+
+    out = server_mod.restart()
+
+    assert launched == [tested, tested]
+    assert stopped == [[4808]]
+    assert out["killed_pids"] == []
+    assert server_mod.status()["started_pids"] == [9001]
+
+
+@pytest.mark.parametrize("relaunch_first", [False, True])
+def test_a_stop_ends_what_a_failed_restart_left_to_retry(
+    tmp_path, monkeypatch, relaunch_first
+):
+    """`stop` means finished. After it, `restart` must not bring back the
+    session an earlier restart was interrupted on - least of all when another
+    world was launched and stopped in between."""
+    _, launched = _restartable(
+        tmp_path,
+        monkeypatch,
+        launches=[session_mod.SessionError("no live heartbeat within 1s"), None, None],
+    )
+    with pytest.raises(ToolError, match="no live heartbeat"):
+        server_mod.restart()
+
+    other = r"C:\Worlds\Other.wld"
+    if relaunch_first:
+        # Positive control: with a session up, restart reuses THAT one's
+        # settings and not the ones the failed restart kept.
+        server_mod.launch(world=other)
+        assert server_mod.restart()["world"] == other
+    server_mod.stop()
+    before = list(launched)
+
+    with pytest.raises(ToolError, match="no session to restart"):
+        server_mod.restart()
+    assert launched == before
+
+
+def test_a_launch_that_failed_ends_what_a_failed_restart_left_to_retry(
+    tmp_path, monkeypatch
+):
+    """`launch` is a new choice of settings, even when it does not come up.
+    After it, `restart` must not go back to the world the caller had moved on
+    from: with nothing running and nothing kept, it refuses."""
+    down = session_mod.SessionError("no live heartbeat within 1s")
+    # The last outcome is a launch that works: nothing but the refusal may stop it.
+    _, launched = _restartable(
+        tmp_path, monkeypatch, launches=[down, None, down, down, None]
+    )
+    tested, other = r"C:\Worlds\UnderTest.wld", r"C:\Worlds\Other.wld"
+
+    # Positive control: with no `launch` in between, the retry comes up on the
+    # settings the failed restart kept.
+    with pytest.raises(ToolError, match="no live heartbeat"):
+        server_mod.restart()
+    assert server_mod.restart()["world"] == tested
+
+    with pytest.raises(ToolError, match="no live heartbeat"):
+        server_mod.restart()
+    with pytest.raises(ToolError, match="no live heartbeat"):
+        server_mod.launch(world=other)
+    before = list(launched)
+    assert before[-1][-1] == other
+
+    with pytest.raises(ToolError, match="no session to restart"):
+        server_mod.restart()
+    assert launched == before
 
 
 # ---- session.join: a retry after a join that failed -------------------------

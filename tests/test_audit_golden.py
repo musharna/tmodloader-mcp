@@ -627,11 +627,6 @@ def test_a_world_argument_that_is_not_a_wld_file_is_named(tmp_path):
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="world_problem's example Windows path renders with doubled "
-    "backslashes (raw string written with escapes)",
-)
 def test_the_wsl_path_refusal_shows_a_windows_path_as_windows_spells_it():
     # POSITIVE CONTROL: a Windows path is accepted.
     assert session_mod.world_problem(r"C:\Worlds\Alpha.wld") is None
@@ -753,11 +748,6 @@ def _no_such_field(side: str, fields: str) -> str:
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="wait_until's unknown-field refusal says 'the server reports' for "
-    "every dump with a side line, client dumps included",
-)
 def test_an_unknown_field_refusal_names_the_side_that_was_asked(tmp_path, monkeypatch):
     server = _session_answering(
         monkeypatch, tmp_path, {"side": "server netmode=2", "vats": 3}

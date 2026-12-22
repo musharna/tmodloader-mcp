@@ -43,6 +43,7 @@ from .triggers import (
     compose,
     heartbeat_is_live,
     parse,
+    same_address,
     server_address,
     world_is_ready,
 )
@@ -272,8 +273,16 @@ def _pid_table(cfg: Config) -> dict[int, str] | None:
     try:
         done = subprocess.run(
             [str(cfg.powershell), "-NoProfile", "-Command", _PID_QUERY],
+            # Not the server's stdin: that is the JSON-RPC channel, and every
+            # byte the child reads from it is a request the server never sees.
+            stdin=subprocess.DEVNULL,
             capture_output=True,
-            text=True,
+            # A localised Windows writes its errors in the console's code page,
+            # not UTF-8, and a failed query must reach the exit-code check
+            # below rather than die as a codec error. The pids and stamps are
+            # ASCII, which this cannot damage.
+            encoding="utf-8",
+            errors="replace",
             timeout=60,
             check=False,
         )
@@ -700,8 +709,9 @@ def _is_ours_to_clear(payload: str | None, *, addressee: str | None) -> bool:
     one request, wedges that slot for everybody. Same for one carrying no
     address: it belongs to whoever polls first, and this session is a whoever.
 
-    Compared case-insensitively, because the mod compares a target to its own
-    name that way - `n43n` and `N43N` are one client, however it was typed.
+    Compared by `same_address`, the mod's own case-insensitive rule - `n43n` and
+    `N43N` are one client, however it was typed, and `Straße` and `STRASSE` are
+    two.
 
     THE ADDRESS IS THE ONLY SIGNAL, and `addressee` is whatever this side is
     addressed by on the trigger being examined - a character name on the
@@ -718,7 +728,7 @@ def _is_ours_to_clear(payload: str | None, *, addressee: str | None) -> bool:
     request = parse(payload)
     if request is None or request.target is None:
         return True
-    return addressee is not None and request.target.casefold() == addressee.casefold()
+    return addressee is not None and same_address(request.target, addressee)
 
 
 def _release_trigger(cfg: Config, *, player: str | None, port: int | None) -> None:
@@ -843,16 +853,20 @@ def _check_comparison(op: str, value: str | None) -> None:
         raise TriggerError(f"`{op}` needs a value to compare the field against")
 
 
-def _unknown_field_message(field: str, fields: dict[str, Any]) -> str:
+def _unknown_field_message(field: str, fields: dict[str, Any], *, server: bool) -> str:
     """Name the fields that DO exist, which is what makes this actionable.
 
     A misspelled field is the commonest reason a wait never matches, and the
     real names are right there in the dump that was just read - so a refusal
     that withheld them would send the reader to take the diag by hand that this
     call already took.
+
+    `server` is the side the caller ASKED, not one guessed from the dump: a
+    client's dump carries a `side` line too, so its presence named the server
+    for every client misspelling.
     """
     return (
-        f"the {'server' if 'side' in fields else 'game'} reports no field named "
+        f"the {'server' if server else 'client'} reports no field named "
         f"{field!r}, so no amount of waiting will produce one. It reports: "
         f"{', '.join(sorted(fields))}. Indented list bodies (`records`) are not "
         "fields and cannot be waited on."
@@ -992,6 +1006,11 @@ class Session:
         """
         return server_address(self.port)
 
+    @property
+    def clients(self) -> tuple[str, ...]:
+        """Every character this session runs a client for: its own, then `joined`."""
+        return (self.player, *self.joined)
+
     def _names(self, server: bool, player: str | None = None) -> Artifacts:
         """Per-addressee names: the client's player token, the server's address.
 
@@ -1043,7 +1062,7 @@ class Session:
             # files this could mean.
             return artifacts_for_server(self.cfg.mod_name, self.port)
 
-        if player is None or player.casefold() == self.player.casefold():
+        if player is None or same_address(player, self.player):
             player = self.player
 
         return artifacts_for(self.cfg.mod_name, player)
@@ -1088,11 +1107,11 @@ class Session:
         case is the self-inflicted one and the only one this side can be sure
         about.
 
-        BOTH OF THIS SESSION'S ADDRESSES ARE CHECKED, its player and its
-        server's. Only the player was, which was right while a server-side
-        request could not carry an address at all; now that it can, checking
-        the player alone would send somebody hunting another session over a
-        request their own server left on its own trigger.
+        EVERY ADDRESS OF THIS SESSION'S IS CHECKED: its player, the clients it
+        joined, and its server. Only the player was, which was right while a
+        server-side request could not carry an address at all; now that it can,
+        checking the player alone would send somebody hunting another session
+        over a request their own server left on its own trigger.
         """
         try:
             pending = trigger.read_text(encoding="utf-8", errors="replace").strip()
@@ -1105,29 +1124,32 @@ class Session:
         request = parse(pending) if pending is not None else None
         mine = None
         if request is not None and request.target is not None:
-            for what, address in (("player", self.player), ("server", self.address)):
-                if (
-                    address is not None
-                    and request.target.casefold() == address.casefold()
-                ):
+            for what, address in (
+                ("player", self.player),
+                *(("joined client", name) for name in self.joined),
+                ("server", self.address),
+            ):
+                if address is not None and same_address(request.target, address):
                     mine = (what, address)
                     break
 
         if mine is not None:
             what, address = mine
             unpolled = (
-                "no client of that name is polling: either none is running, or "
-                "one is running without a loaded character, whose name is empty "
-                "and matches no target"
-                if what == "player"
-                else "no dedicated server on that port is polling: either none "
+                "no dedicated server on that port is polling: either none "
                 "is running, or one is running that was started without the "
                 "`-port` it would read its own address from"
+                if what == "server"
+                else "no client of that name is polling: either none is running, or "
+                "one is running without a loaded character, whose name is empty "
+                "and matches no target"
             )
+            # `launch` knows no joined clients, so only `stop` releases theirs.
+            clears = "`stop`" if what == "joined client" else "A fresh `launch`"
             tail = (
                 f"It is addressed to this session's own {what} ({address!r}), so "
                 f"it is nobody else's to collect - and nothing has collected it, "
-                f"which means {unpolled}. A fresh `launch` clears a pending "
+                f"which means {unpolled}. {clears} clears a pending "
                 f"request addressed to this session; so does deleting the file."
             )
         else:
@@ -1460,6 +1482,8 @@ class Session:
         different commands, and each publishes its own list — so asking the
         server for a client-only command is refused with the server's list
         rather than a client's.
+
+        `target` names a CLIENT, so with `server` it is ignored - see `_names`.
         """
         # ADDRESSED BY DEFAULT, because unaddressed means "whoever polls
         # first". The mod accepts an untargeted request at every client, so
@@ -1485,9 +1509,29 @@ class Session:
         #
         # A session with no port to name a server by falls back to untargeted,
         # which is the old ambiguity rather than a new failure.
+        #
+        # ITS ADDRESS EVEN WHEN A `target` IS GIVEN. `_names` ignores `target`
+        # for a server, and this did not: `diag@tst2` on the server's trigger
+        # is a request the server never matches and never removes, so it
+        # blocked every later server-side request too.
         _refuse_nan(TriggerError, timeout=timeout)
-        if target is None:
-            target = self.address if server else self.player
+
+        # BEFORE THE REQUEST IS WRITTEN, because one the game may act on cannot
+        # be taken back. `_claim` needs CLAIM_POLL left over to wait for a
+        # reply, so a budget that starts below that always ended in an error,
+        # with the request already on disk for the game to carry out.
+        if timeout < CLAIM_POLL:
+            raise TriggerError(
+                f"the timeout of {timeout:g}s is too short to wait for any reply "
+                f"(the least is {CLAIM_POLL:g}s), so the request was not sent: "
+                "nothing was written for the game to act on. Pass a longer "
+                "timeout."
+            )
+
+        if server:
+            target = self.address
+        elif target is None:
+            target = self.player
 
         # A REQUEST ID, WHEN THE RESPONDER SAYS IT ECHOES ONE. The reply file
         # is named per player, not per request, so without a correlator a
@@ -1702,6 +1746,15 @@ class Session:
         """
         _check_comparison(op, value)
         _refuse_nan(TriggerError, timeout=timeout, poll=poll)
+        # Before the first diag, so the verdict on the argument does not depend
+        # on what the game happens to answer. Zero is allowed: it means "ask
+        # again at once", and each diag already waits on the game.
+        if poll < 0:
+            raise TriggerError(
+                f"`poll` is {poll}, and a wait cannot sleep a negative number of "
+                "seconds between polls. The game was not asked anything. Pass "
+                "zero or more."
+            )
 
         began = time.monotonic()
         deadline = began + timeout
@@ -1731,7 +1784,9 @@ class Session:
                 break
 
             if field not in dump.fields:
-                raise TriggerError(_unknown_field_message(field, dump.fields))
+                raise TriggerError(
+                    _unknown_field_message(field, dump.fields, server=server)
+                )
             last = dump.fields[field]
 
             if op == "changed":
@@ -1793,10 +1848,10 @@ class Session:
 
     def _await_file(self, path: Path, *, timeout: float, what: str) -> None:
         deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline:
+        while (left := deadline - time.monotonic()) > 0:
             if path.is_file():
                 return
-            time.sleep(0.5)
+            time.sleep(min(0.5, left))
 
         raise TriggerError(
             f"no {what} within {timeout:.0f}s at {path}. The game may not be "
@@ -2217,8 +2272,8 @@ def world_problem(world: str) -> str | None:
         return (
             f"world path {world!r} is a WSL path. tModLoader runs as a Windows "
             "process and cannot resolve /mnt/c - pass a Windows path such as "
-            r"C:\\Users\\you\\Documents\\My Games\\Terraria\\tModLoader"
-            r"\\Worlds\\Yours.wld (set TMODLOADER_WORLD_WIN)."
+            r"C:\Users\you\Documents\My Games\Terraria\tModLoader"
+            r"\Worlds\Yours.wld (set TMODLOADER_WORLD_WIN)."
         )
 
     if not world.lower().endswith(".wld"):
@@ -2279,6 +2334,16 @@ def launch(
     problem = _player_problem(player)
     if problem:
         raise SessionError(problem)
+
+    # Asked of `server_address` rather than re-stated here, because that is the
+    # rule the mod applies to its own `-port`: a port it returns None for is one
+    # the server's answers will never be named by.
+    if server_address(port) is None:
+        raise SessionError(
+            f"port {port} is not one a server can listen on - pass one from 1 to "
+            "65535. Refused before anything starts, because a server given it "
+            "never becomes ready and the timeout would blame the heartbeat."
+        )
 
     _refuse_nan(SessionError, timeout=timeout)
 
@@ -2469,8 +2534,8 @@ def join(
     # that way: `n43n` and `N43N` are one client to the game, and would be one
     # client here too - answering each other's requests - while being two
     # different player tokens and therefore two sets of files.
-    taken = [session.player, *session.joined]
-    if any(player.casefold() == name.casefold() for name in taken):
+    taken = list(session.clients)
+    if any(same_address(player, name) for name in taken):
         raise SessionError(
             f"{player!r} is already in this session (it has {taken}). Two "
             "clients under one character name share a player token, so their "
@@ -2800,6 +2865,8 @@ def stop(
         try:
             subprocess.run(
                 [str(cfg.taskkill), "/F", "/PID", str(pid)],
+                # Not the server's JSON-RPC stdin - see `_pid_table`.
+                stdin=subprocess.DEVNULL,
                 capture_output=True,
                 timeout=30,
                 # See the docstring: the exit code cannot distinguish the two
@@ -2849,8 +2916,10 @@ def stop(
 
     # NOT an unconditional unlink. The trigger is shared with the other
     # session, and a teardown that deleted it took that session's in-flight
-    # request with it - see `_release_trigger`.
-    _release_trigger(cfg, player=session.player, port=session.port)
+    # request with it - see `_release_trigger`. EVERY client this session ran,
+    # because the kill above was aimed at each, not only at its own player's.
+    for player in session.clients:
+        _release_trigger(cfg, player=player, port=session.port)
 
     session.started = survivors
 

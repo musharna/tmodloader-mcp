@@ -120,13 +120,6 @@ def test_a_name_of_separator_controls_is_a_name_on_both_sides():
 # ---- session: the shared trigger slot must be released by the mod's rule --
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="_is_ours_to_clear compares targets with str.casefold, which folds "
-    "'ß' to 'ss'; the mod compares with OrdinalIgnoreCase, so launch/stop "
-    "delete a request addressed to 'STRASSE' when this session is 'Straße'",
-)
 def test_another_clients_request_is_not_taken_by_a_case_fold_the_mod_does_not_do():
     """The docstring's rule is "compared case-insensitively, because the mod
     compares a target to its own name that way". The mod's way is
@@ -653,14 +646,6 @@ class _Spawned(Exception):
     """Raised by the fake Popen so a test learns a launch got as far as a spawn."""
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=_Spawned,
-    reason="session.launch accepts any int port and spawns the server with "
-    "it; for a port outside 1-65535 DevArtifacts.ServerAddress returns null "
-    "while server_address() says 'port70000', so the launch waits out its "
-    "whole timeout on files the mod never writes",
-)
 def test_a_port_outside_the_tcp_range_is_refused_before_anything_starts(
     tmp_path, monkeypatch
 ):

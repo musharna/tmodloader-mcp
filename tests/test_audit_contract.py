@@ -439,11 +439,6 @@ def _server_that_answers_only_its_address(cfg, monkeypatch) -> Path:
     return cfg.artifact(cfg.artifacts.trigger, server=True)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="a server-side request with target= is addressed to that player, "
-    "which the server never matches: it times out and jams the server trigger",
-)
 def test_a_server_request_naming_a_target_does_not_jam_the_server(cfg, monkeypatch):
     """`diag`, `trigger` and `wait_until` all take `server` and `target`
     together. `Session._names` says `target` "is ignored here on purpose" for a
@@ -612,12 +607,6 @@ def test_log_watch_judges_a_negative_poll_the_same_whatever_the_log_says(cfg):
     assert outcome("loaded") == outcome("never written")
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="wait_until never validates poll: a negative one is accepted when "
-    "the first poll matches and fails as 'sleep length must be "
-    "non-negative' after a full diag when it does not",
-)
 def test_wait_until_judges_a_negative_poll_the_same_whatever_the_game_says(
     cfg, monkeypatch
 ):

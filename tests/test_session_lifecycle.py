@@ -845,6 +845,34 @@ def test_each_refused_mode_says_its_own_reason_and_spawns_nothing(
     assert len(run.spawns) == 2
 
 
+@pytest.mark.parametrize(("inside", "outside"), [(1, 0), (65535, 65536)])
+def test_a_port_is_refused_exactly_where_the_range_ends(
+    monkeypatch, tmp_path, inside, outside
+):
+    """Both ends of 1-65535. The refusal is an argument check, so it comes
+    before the process table is asked and before the stale-artifact sweep:
+    a call that was never going to launch must not delete a running game's
+    files."""
+    cfg = cfg_for(tmp_path)
+    run = _ScriptedLaunch(monkeypatch, tables=[{}, dict(_STAMPS)])
+
+    with pytest.raises(session_mod.SessionError) as e:
+        session_mod.launch(cfg, "server_client", port=outside)
+
+    assert str(e.value) == (
+        f"port {outside} is not one a server can listen on - pass one from 1 to "
+        "65535. Refused before anything starts, because a server given it "
+        "never becomes ready and the timeout would blame the heartbeat."
+    )
+    assert (run.pid_queries, run.clears, run.spawns) == ([], [], [])
+
+    # POSITIVE CONTROL: the last port inside the range reaches the server.
+    sess = session_mod.launch(cfg, "server_client", port=inside)
+    server_cmd = run.spawns[0][0]
+    assert server_cmd[server_cmd.index("-port") + 1] == str(inside)
+    assert sess.port == inside
+
+
 def test_launch_over_a_running_game_names_the_pids_in_order(monkeypatch, tmp_path):
     cfg = cfg_for(tmp_path)
     run = _ScriptedLaunch(monkeypatch, tables=[{31337: "", 7: ""}, {}, dict(_STAMPS)])

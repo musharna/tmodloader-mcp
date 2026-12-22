@@ -355,14 +355,6 @@ def test_build_output_in_the_console_code_page_still_yields_a_result(tmp_path):
 
 
 @_needs_strict_locale
-@pytest.mark.xfail(
-    strict=True,
-    raises=UnicodeDecodeError,
-    reason=(
-        "session._pid_table catches OSError/SubprocessError only, so a "
-        "localised PowerShell error in cp850 escapes as UnicodeDecodeError"
-    ),
-)
 def test_a_localised_powershell_error_is_a_failed_query_not_a_crash(tmp_path):
     cfg = _cfg(tmp_path)
 

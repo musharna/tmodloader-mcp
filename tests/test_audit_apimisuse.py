@@ -415,11 +415,6 @@ def _diag_reading(calls: list, vats: int):
     return diag
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="Session.wait_until(poll<0) runs one diag, then leaks sleep's ValueError",
-)
 def test_a_negative_wait_until_poll_is_refused_before_the_game_is_asked(
     tmp_path, monkeypatch
 ):
@@ -501,20 +496,14 @@ def test_a_nan_log_watch_timeout_is_refused_at_the_tool_boundary(tmp_path, monke
     assert len(slept) <= 1, f"a refused NaN still polled {len(slept)} times"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="session.launch accepts port -1/70000 and spawns the game with it",
-)
 @pytest.mark.parametrize("port", [-1, 70000])
 def test_an_impossible_port_is_refused_before_anything_is_spawned(
     tmp_path, monkeypatch, port
 ):
-    """`launch` checks the world path and the character name BEFORE spawning,
-    because each otherwise fails as a five-minute readiness timeout that
-    blames the heartbeat. The port gets no check: `-port -1` and
-    `-port 70000` go to the server's command line as given, and the session
-    addresses its server as `port-1` / `port70000`.
+    """`launch` checks the world path, the character name and the port BEFORE
+    spawning, because each otherwise fails as a five-minute readiness timeout
+    that blames the heartbeat. A port no server can listen on is refused by
+    name, and nothing is spawned for it.
     """
     spawned: list[list[str]] = []
     monkeypatch.setattr(session_mod, "_pid_table", lambda cfg: {})
@@ -566,11 +555,6 @@ def _answer_like_the_game(cfg: FakeCfg, reply: str, timeout: float) -> threading
     return thread
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="ask(timeout<0) writes the request to the trigger, then reports failure",
-)
 def test_a_negative_ask_timeout_is_refused_before_the_request_is_written(tmp_path):
     """`ask("give", argument="dirt", timeout=-1)` claims the trigger - the
     request is now on disk where the game will serve it - and only then

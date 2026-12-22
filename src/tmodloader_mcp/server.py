@@ -30,7 +30,9 @@ semantics, not a liability.
 # does, and costs nothing: requires-python is >=3.12, where `str | None` and
 # `list[int]` are native syntax.
 
+import argparse
 import threading
+from collections.abc import Callable
 from functools import wraps
 from pathlib import Path
 from typing import Any, TypedDict
@@ -38,7 +40,7 @@ from typing import Any, TypedDict
 # mcp 2.x renamed FastMCP to MCPServer and moved it out of mcp.server.fastmcp,
 # which no longer exists. Same class, same decorator, same kwargs.
 from mcp.server.mcpserver import Image, MCPServer
-from mcp.server.mcpserver.exceptions import ToolError
+from mcp.server.mcpserver.exceptions import ResourceError, ToolError
 from mcp.types import ToolAnnotations
 
 from . import api as api_mod
@@ -90,6 +92,15 @@ _session: session_mod.Session | None = None
 #: not the configured one they would otherwise copy. In memory only: a fresh
 #: server process has driven nothing yet.
 _last_world: str | None = None
+
+#: The settings - mode, port, player, world - of a session `restart` stopped,
+#: so a restart that stopped the game and then failed can be called again.
+#: Not `_session`: that says what is RUNNING and owns its processes, and after
+#: the stop nothing is. One variable for both facts lost the settings the
+#: moment the game was down. Read only while `_session` is None, and only a
+#: retry of that same restart may find it: `stop` ends the session and `launch`
+#: chooses new settings, so each drops it, whether or not the launch comes up.
+_relaunch: tuple[str, int, str, str | None] | None = None
 
 
 def _save_world(cfg: config_mod.Config, world: str | None, default: str | None):
@@ -151,8 +162,13 @@ def _serialized(tool):
 _REFUSALS = (RuntimeError, ValueError)
 
 
-def _surfaces_refusals(tool):
-    """Re-raise an anticipated refusal as ToolError so its text reaches the model.
+def _surfaces_refusals_as(channel: type[ToolError | ResourceError]) -> Callable:
+    """Re-raise an anticipated refusal as `channel` so its text reaches the model.
+
+    `channel` is the exception type the SDK passes through on the surface being
+    wrapped: ToolError for a tool, ResourceError for a resource. A ToolError
+    from a resource is masked like any crash, so the type is the caller's to
+    name.
 
     Since mcp 2.1 the dispatcher treats any exception that is not a ToolError
     as a crash: it raises `UnexpectedToolError("Error executing tool <name>")`
@@ -169,14 +185,20 @@ def _surfaces_refusals(tool):
     boundary where MCP starts.
     """
 
-    @wraps(tool)
-    def surfaced(*args, **kwargs):
-        try:
-            return tool(*args, **kwargs)
-        except _REFUSALS as exc:
-            raise ToolError(str(exc)) from exc
+    def decorate(handler):
+        @wraps(handler)
+        def surfaced(*args, **kwargs):
+            try:
+                return handler(*args, **kwargs)
+            except _REFUSALS as exc:
+                raise channel(str(exc)) from exc
 
-    return surfaced
+        return surfaced
+
+    return decorate
+
+
+_surfaces_refusals = _surfaces_refusals_as(ToolError)
 
 
 #: `_cfg` is process-global work and the PROMPTS reach it too. A prompt is not
@@ -541,7 +563,7 @@ def launch(
     fresh-but-not-ready one means it is still loading — and checking only
     existence conflates them.
     """
-    global _session
+    global _session, _relaunch
 
     if _session is not None:
         raise RuntimeError(
@@ -551,6 +573,7 @@ def launch(
 
     global _last_world
 
+    _relaunch = None
     _session = session_mod.launch(
         _cfg(), mode, port=port, player=player, world=world, timeout=timeout
     )
@@ -642,7 +665,7 @@ def trigger(
         target: Address the request to one player by name. Every request is
             already addressed to this session's own player by default, so pass
             this only to ask a DIFFERENT client — one another session drives on
-            the same machine.
+            the same machine. Ignored with `server`, which is not a player.
         argument: Only some commands read one — `commands` says which. Passing
             one to a command that takes none is refused here, because the mod
             would refuse it too and that costs a round trip.
@@ -745,7 +768,7 @@ def diag(
 
     Args:
         server: Read the dedicated server's view instead of the client's.
-        target: Address a specific client by name.
+        target: Address a specific client by name. Ignored with `server`.
         timeout: Seconds for the WHOLE call — the reply and then the dump it
             promises, out of one budget rather than one each. A large world
             takes longer.
@@ -816,7 +839,7 @@ def wait_until(
             type the field actually reads as. Omitted for `changed`, which
             baselines on its first reading.
         server: Watch the dedicated server's view instead of the client's.
-        target: Watch a specific client by name.
+        target: Watch a specific client by name. Ignored with `server`.
         timeout: Seconds for the WHOLE call, spent across every poll rather
             than granted to each.
         poll: Seconds between polls.
@@ -984,6 +1007,7 @@ def prune_captures(keep: int) -> PruneOut:
     mime_type="image/png",
 )
 @_serialized
+@_surfaces_refusals_as(ResourceError)
 def capture_resource(name: str) -> bytes:
     """The same capture, addressable as a resource.
 
@@ -1593,25 +1617,32 @@ def restart(
 
     Needs a running session, because a session is where those settings live.
     With nothing running there is nothing to reuse — call `launch`.
-    """
-    global _session
 
-    if _session is None:
+    THE ONE EXCEPTION IS A RESTART THAT FAILED AFTER ITS STOP — a build with a
+    compile error, a relaunch that never became ready. The game is down but its
+    settings are kept, so fix the cause and call `restart` again; `killed_pids`
+    is then empty. `stop` and `launch` drop them, even a `launch` that fails.
+    """
+    global _session, _relaunch
+
+    if _session is not None:
+        settings = (_session.mode, _session.port, _session.player, _session.world)
+    elif _relaunch is not None:
+        settings = _relaunch
+    else:
         raise RuntimeError(
             "no session to restart — `restart` reuses the running session's "
             "mode, port, player and world, and there is none. Call `launch`."
         )
 
-    mode, port, player, world = (
-        _session.mode,
-        _session.port,
-        _session.player,
-        _session.world,
-    )
+    mode, port, player, world = settings
     cfg = _cfg()
 
-    killed = session_mod.stop(cfg, _session)
-    _session = None
+    killed: list[int] = []
+    if _session is not None:
+        killed = session_mod.stop(cfg, _session)
+        _relaunch = settings
+        _session = None
 
     built: bool | None = None
     summary: str | None = None
@@ -1671,8 +1702,9 @@ def stop(settle: float = session_mod.KILL_SETTLE) -> StopOut:
     that nothing owns, which is how the next `launch` ends up refusing to start
     over a process nobody remembers starting.
     """
-    global _session
+    global _session, _relaunch
 
+    _relaunch = None
     if _session is None:
         return StopOut(killed_pids=[], note="no session was running")
 
@@ -1864,6 +1896,20 @@ prompt rather than guessing — a readiness timeout names the wrong cause.
 
 
 def main() -> None:
+    """The `tmodloader-mcp` command: serve MCP over stdio until the client leaves.
+
+    The command line is parsed although it takes no arguments, because a stdio
+    server that ignores one looks like a hang: `--help` or a mistyped flag sat
+    waiting on stdin with nothing printed.
+    """
+    argparse.ArgumentParser(
+        prog="tmodloader-mcp",
+        description="MCP server that drives a running tModLoader instance. "
+        "Speaks MCP over stdin/stdout, so an MCP client starts it; run by hand "
+        "it waits silently for one.",
+        epilog="Takes no arguments. It is configured through TMODLOADER_* "
+        "environment variables; the README lists them.",
+    ).parse_args()
     mcp.run()
 
 

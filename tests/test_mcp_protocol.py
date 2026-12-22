@@ -447,9 +447,10 @@ def test_the_capture_resource_is_as_contained_as_the_tool(fake_install):
     back as "Unknown resource". That is a refusal by ROUTING, and a routing
     refusal would keep passing even if the reader were removed entirely.
 
-    The client also sees only a generic "Error creating resource from template"
-    - the reason stays server-side - so there is no message to assert on. That
-    makes the positive control the load-bearing half rather than a courtesy.
+    The two refusals the READER makes arrive with its reason, as the tool's do;
+    until the resource surfaced them the client saw only "Error creating
+    resource from template". The reason is what tells a refusal by the name
+    check from a crash that happened to serve nothing.
     """
     import base64
 
@@ -483,6 +484,10 @@ def test_the_capture_resource_is_as_contained_as_the_tool(fake_install):
 
     served = [uri for uri, denied in refused if denied is None]
     assert not served, f"the resource served {served}"
+
+    reasons = dict(refused)
+    for name in ("fakemod-diag.txt", f"{FAKE_CAPTURE}.exe"):
+        assert f"{name!r} is not a capture name" in reasons[f"capture://{name}"]
 
 
 @needs_subprocess
