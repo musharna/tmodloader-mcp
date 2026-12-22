@@ -294,15 +294,10 @@ def test_api_search_names_an_unknown_kind_and_an_empty_query(
 
 
 # ==== bugs: a strict xfail fails today for the reason in its marker ========
-# The three tests here without a marker were bugs when the audit ran and were
-# fixed on master since; they stay as regression tests.
+# A test here without a marker was a bug when the audit ran and has been fixed
+# since; it stays as a regression test.
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="launch(mode=<unknown>) says \"expected 'server' or 'server_client'\", "
-    "but 'server' is itself refused (NO_EMPTY_SERVER)",
-)
 def test_an_unknown_mode_is_pointed_only_at_the_mode_that_launches(tmp_path):
     cfg = _install(tmp_path)
 
@@ -321,7 +316,7 @@ def test_an_unknown_mode_is_pointed_only_at_the_mode_that_launches(tmp_path):
     message = str(unknown.value)
     assert "'client'" in message
     assert "'server_client'" in message
-    # The bug: the refusal recommends a mode the very next call refuses.
+    # A mode the very next call refuses is not advice.
     assert "'server'" not in message
 
 

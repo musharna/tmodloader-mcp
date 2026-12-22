@@ -321,11 +321,6 @@ def test_an_unknown_mode_is_refused_before_anything_is_queried(monkeypatch, tmp_
     assert reached == ["tml_pids"]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="session.py:2150 an unknown mode is refused with \"expected 'server' "
-    "or 'server_client'\", but 'server' is itself always refused",
-)
 def test_the_unknown_mode_refusal_names_only_modes_launch_accepts(
     monkeypatch, tmp_path
 ):

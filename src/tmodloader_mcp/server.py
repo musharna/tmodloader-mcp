@@ -271,11 +271,23 @@ class ApiSearchOut(TypedDict):
 
 class SnapshotOut(TypedDict):
     label: str
-    #: Epoch seconds. Absolute rather than an age, so two snapshots can be
-    #: ordered against each other and against a log line.
+    #: Epoch seconds. Absolute, so two snapshots can be ordered against each
+    #: other and against a log line.
     taken: float
+    #: The same fact for a caller that does not know what time it is.
+    age_seconds: float
     files: list[str]
     size: int
+
+
+def _snapshot_out(held: saves_mod.Snapshot) -> SnapshotOut:
+    return SnapshotOut(
+        label=held.label,
+        taken=held.taken,
+        age_seconds=held.age,
+        files=list(held.files),
+        size=held.size,
+    )
 
 
 #: What the last restore left on disk. Functional form because `from` is a
@@ -1228,12 +1240,7 @@ def save_snapshot(label: str, world: str | None = None) -> SnapshotOut:
     """
     cfg = _cfg()
     held = saves_mod.take(cfg, label, world=_save_world(cfg, world, cfg.world_win))
-    return SnapshotOut(
-        label=held.label,
-        taken=held.taken,
-        files=list(held.files),
-        size=held.size,
-    )
+    return _snapshot_out(held)
 
 
 @mcp.tool(
@@ -1312,10 +1319,7 @@ def save_snapshots() -> SnapshotListOut:
     held = saves_mod.listing(cfg)
     last = saves_mod.restore_state(cfg)
     return SnapshotListOut(
-        snapshots=[
-            SnapshotOut(label=s.label, taken=s.taken, files=list(s.files), size=s.size)
-            for s in held
-        ],
+        snapshots=[_snapshot_out(s) for s in held],
         root=str(saves_mod.snapshot_root(cfg)),
         restore_state=RestoreStateOut(**last) if last is not None else None,
     )
