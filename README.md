@@ -385,8 +385,8 @@ will ask for it by name.
 
 </details>
 
-The two describe one directory. If you set both to different places the server
-refuses to start and says so, rather than driving one and building the other.
+The two describe one directory. If you set both to different places, every
+tool refuses and says so, rather than driving one and building the other.
 
 ## Using it from Claude Code
 

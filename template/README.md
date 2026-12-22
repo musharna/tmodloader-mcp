@@ -57,8 +57,8 @@ cp responder/*.cs responder/SHA256SUMS template/DevBridgeTemplate/DevBridge/
 Three things this repository previously argued rather than checked:
 
 1. **The vendored folder compiles as vendored.** `responder/tests/` compiles
-   eight of the eleven files with nothing of any mod's on the line — the other
-   three need Terraria, XNA and `ModSystem`. This compiles all eleven against a
+   eight of the thirteen files with nothing of any mod's on the line — the other
+   five need Terraria, XNA or tModLoader. This compiles all thirteen against a
    real tModLoader, which is the only proof that the folder a consumer copies is
    a folder that builds.
 2. **The documented subclass is the subclass that works.**

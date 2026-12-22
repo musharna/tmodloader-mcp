@@ -18,6 +18,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from fake_popen import handing_back
 from mcp.server.mcpserver.exceptions import ToolError
 
 from tmodloader_mcp import api, config, heartbeat
@@ -308,7 +309,9 @@ def test_join_grows_only_the_session_it_was_given(tmp_path, monkeypatch):
     spawned: list[list[str]] = []
     monkeypatch.setattr(session_mod, "_tml_pids", lambda _cfg: {100})
     monkeypatch.setattr(
-        session_mod.subprocess, "Popen", lambda cmd, **_kw: spawned.append(cmd)
+        session_mod.subprocess,
+        "Popen",
+        handing_back(lambda cmd, **_kw: spawned.append(cmd)),
     )
     monkeypatch.setattr(session_mod, "_client_is_ready", lambda _cfg, _p: True)
     monkeypatch.setattr(

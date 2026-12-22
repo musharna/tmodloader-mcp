@@ -174,12 +174,6 @@ def test_build_mod_without_the_bundled_dotnet_refuses_by_name(install, tmp_path)
     assert str(cfg.dotnet) in str(refused.value)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=FileNotFoundError,
-    reason="session.launch() Popen()s <TMODLOADER_DIR>/dotnet/dotnet.exe "
-    "unchecked, so launch leaks FileNotFoundError instead of a SessionError",
-)
 def test_launch_without_the_bundled_dotnet_refuses_by_name(install, monkeypatch):
     """`launch` on an install with no `dotnet/dotnet.exe`.
 
@@ -211,12 +205,6 @@ def test_launch_without_the_bundled_dotnet_refuses_by_name(install, monkeypatch)
     assert server_mod._session is None
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=FileNotFoundError,
-    reason="session.join() Popen()s <TMODLOADER_DIR>/dotnet/dotnet.exe "
-    "unchecked, so join leaks FileNotFoundError instead of a SessionError",
-)
 def test_join_without_the_bundled_dotnet_refuses_by_name(install, monkeypatch):
     """`join` into a running session after the runtime has gone (a tModLoader
     update or a Steam "verify files" mid-session rewrites that directory)."""

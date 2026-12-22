@@ -25,6 +25,7 @@ import time
 from pathlib import Path
 
 import pytest
+from fake_popen import handing_back
 from plr_fixture import plr_bytes
 
 from tmodloader_mcp import api as api_mod
@@ -203,7 +204,7 @@ class Windows:
 
     def install(self, monkeypatch) -> None:
         monkeypatch.setattr(session_mod, "_pid_table", self.pid_table)
-        monkeypatch.setattr(session_mod.subprocess, "Popen", self.popen)
+        monkeypatch.setattr(session_mod.subprocess, "Popen", handing_back(self.popen))
         monkeypatch.setattr(session_mod.subprocess, "run", self.run)
 
 

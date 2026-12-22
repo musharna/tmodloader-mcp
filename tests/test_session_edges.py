@@ -16,6 +16,7 @@ import zlib
 from pathlib import Path
 
 import pytest
+from fake_popen import handing_back
 
 from tmodloader_mcp import session as session_mod
 from tmodloader_mcp.session import Session, SessionError
@@ -360,7 +361,9 @@ def test_a_nan_launch_or_join_timeout_spawns_nothing(cfg, monkeypatch):
     argument that could never have worked."""
     spawned: list[list[str]] = []
     monkeypatch.setattr(
-        session_mod.subprocess, "Popen", lambda cmd, **kw: spawned.append(cmd)
+        session_mod.subprocess,
+        "Popen",
+        handing_back(lambda cmd, **kw: spawned.append(cmd)),
     )
     monkeypatch.setattr(session_mod, "_pid_table", lambda c: {})
 
@@ -404,7 +407,9 @@ def test_launch_refuses_an_unencodable_name_before_touching_anything(cfg, monkey
     spawned: list[list[str]] = []
     monkeypatch.setattr(session_mod, "_pid_table", lambda c: queried.append(c) or {})
     monkeypatch.setattr(
-        session_mod.subprocess, "Popen", lambda cmd, **kw: spawned.append(cmd)
+        session_mod.subprocess,
+        "Popen",
+        handing_back(lambda cmd, **kw: spawned.append(cmd)),
     )
     monkeypatch.setattr(session_mod, "_wait_ready", lambda *a, **kw: None)
 

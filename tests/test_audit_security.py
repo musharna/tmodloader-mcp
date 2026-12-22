@@ -35,10 +35,6 @@ class Reproduced(AssertionError):
     """Raised only by the assertion that reproduces a recorded bug."""
 
 
-def _xfail(reason: str):
-    return pytest.mark.xfail(strict=True, raises=Reproduced, reason=reason)
-
-
 def _cfg(root: Path, **overrides) -> config_mod.Config:
     save = root / "tModLoader"
     (save / "Worlds").mkdir(parents=True, exist_ok=True)

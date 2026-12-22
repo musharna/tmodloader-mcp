@@ -175,14 +175,6 @@ def _still_running_warnings(caught) -> list[str]:
 # ---- dropped process handles -------------------------------------------------
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "session.launch discards both live Popen handles: CPython warns "
-        "'subprocess N is still running' per spawn, and an exited child stays "
-        "a zombie until some later subprocess call reaps it"
-    ),
-)
 def test_launch_keeps_a_handle_on_every_process_it_starts(tmp_path, monkeypatch):
     dotnet, pid_log = _stand_in_game(tmp_path)
     cfg = _Cfg(tmp_path, dotnet)
@@ -218,13 +210,6 @@ def test_launch_keeps_a_handle_on_every_process_it_starts(tmp_path, monkeypatch)
         _kill_and_reap(pid_log)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "session.join discards the live Popen handle of the client it "
-        "starts, so CPython warns 'subprocess N is still running'"
-    ),
-)
 def test_join_keeps_a_handle_on_the_client_it_starts(tmp_path, monkeypatch):
     dotnet, pid_log = _stand_in_game(tmp_path)
     cfg = _Cfg(tmp_path, dotnet)

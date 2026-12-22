@@ -395,8 +395,10 @@ strains: N/A (never sent to clients)
 Three rules the parser depends on:
 
 - **Counters are recognised by the shape of the value, not by name.** Write a
-  plain integer and it arrives as an integer, whatever you called the field. A
-  new counter needs no change here.
+  plain integer and it arrives as an integer. A new counter needs no change
+  here. Eight names are text and stay strings whatever they hold: `version`,
+  `tmod-md5`, `player`, `world`, `strain-readout`, `directive`, `shot-path`
+  and `world-path`.
 - **"Nothing to report" has its own spellings**: `NONE`, `N/A (...)`. They
   become null, so a genuine reading of `0` cannot be confused with no data.
 - **A key may repeat its meaning in a composite value** (`creep-residue: 0=35

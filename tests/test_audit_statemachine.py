@@ -30,6 +30,7 @@ import time
 from pathlib import Path
 
 import pytest
+from fake_popen import handing_back
 from mcp.server.mcpserver.exceptions import ToolError
 
 from tmodloader_mcp import config as config_mod
@@ -109,7 +110,7 @@ class FakeWindows:
             session_mod, "_pid_table", lambda cfg: {pid: "" for pid in self.live}
         )
         monkeypatch.setattr(session_mod.subprocess, "run", self.run)
-        monkeypatch.setattr(session_mod.subprocess, "Popen", self.popen)
+        monkeypatch.setattr(session_mod.subprocess, "Popen", handing_back(self.popen))
 
 
 def _ready_heartbeat(path: Path) -> None:

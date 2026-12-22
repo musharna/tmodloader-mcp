@@ -570,12 +570,6 @@ def test_every_listed_snapshot_label_is_one_save_restore_accepts(cfg, monkeypatc
         assert _out("save_restore", {"label": label})["label"] == label
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="log_watch never validates poll: a negative one is accepted when "
-    "the first read matches and fails as 'sleep length must be "
-    "non-negative' when it does not",
-)
 def test_log_watch_judges_a_negative_poll_the_same_whatever_the_log_says(cfg):
     logs_dir = cfg.tml_dir / "tModLoader-Logs"
     logs_dir.mkdir(parents=True)

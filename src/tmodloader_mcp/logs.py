@@ -575,6 +575,13 @@ def watch_for(
     if math.isnan(timeout):
         raise ValueError("timeout=nan is not a number of seconds to wait")
 
+    # Refused before the first read too, so the same call is not accepted or
+    # refused by what the log happens to hold. Zero is no interval either:
+    # every sleep was then `sleep(0)`, so the watch re-read the log as fast as
+    # the host could until the budget ran out, holding the server's lock.
+    if not poll > 0:
+        raise ValueError(f"poll={poll} is not a number of seconds between reads")
+
     began = time.monotonic()
     deadline = began + timeout
     polls = 0
@@ -622,17 +629,6 @@ def watch_for(
         left = deadline - time.monotonic()
         if left <= 0:
             break
-        # Refused where the interval is first NEEDED, by name. It used to
-        # fail inside `time.sleep` with "sleep length must be non-negative",
-        # naming nothing; a watch whose first look matched never needed an
-        # interval, and still answers.
-        #
-        # Zero is refused with the negatives: it is no interval either. Every
-        # sleep was then `sleep(0)`, so the watch re-read the log as fast as
-        # the host could until the budget ran out, holding the server's lock -
-        # the number of reads set by the machine, not by `timeout`/`poll`.
-        if not poll > 0:
-            raise ValueError(f"poll={poll} is not a number of seconds between reads")
         time.sleep(min(poll, left))
 
     return Watched(

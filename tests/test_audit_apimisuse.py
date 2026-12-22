@@ -30,6 +30,7 @@ import time
 from pathlib import Path
 
 import pytest
+from fake_popen import handing_back
 from mcp.server.mcpserver.exceptions import ToolError
 
 from tmodloader_mcp import api as api_mod
@@ -508,7 +509,9 @@ def test_an_impossible_port_is_refused_before_anything_is_spawned(
     spawned: list[list[str]] = []
     monkeypatch.setattr(session_mod, "_pid_table", lambda cfg: {})
     monkeypatch.setattr(
-        session_mod.subprocess, "Popen", lambda cmd, **kw: spawned.append(cmd)
+        session_mod.subprocess,
+        "Popen",
+        handing_back(lambda cmd, **kw: spawned.append(cmd)),
     )
     monkeypatch.setattr(session_mod, "_wait_ready", lambda *a, **k: None)
     cfg = FakeCfg(tmp_path)
