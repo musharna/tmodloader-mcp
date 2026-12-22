@@ -835,9 +835,7 @@ def test_each_refused_mode_says_its_own_reason_and_spawns_nothing(
 
     assert str(single.value) == session_mod.NO_HEADLESS_SINGLEPLAYER
     assert str(alone.value) == session_mod.NO_EMPTY_SERVER
-    assert str(unknown.value) == (
-        "unknown mode 'client' - expected 'server' or 'server_client'"
-    )
+    assert str(unknown.value) == "unknown mode 'client' - expected 'server_client'"
     assert run.spawns == [] and run.pid_queries == []
 
     # POSITIVE CONTROL: the one mode that is accepted gets as far as spawning.
@@ -921,7 +919,9 @@ def test_no_world_anywhere_lists_the_worlds_on_disk(monkeypatch, tmp_path):
     )
     assert str(empty.value) == head + "  (none in this save directory)"
     # path_win is None: tmp_path is not under a /mnt/<drive> mount.
-    assert str(listed.value) == head + "  Newer: None\n  Older: None"
+    assert str(listed.value) == (
+        head + "  Newer: NO WINDOWS PATH\n  Older: NO WINDOWS PATH"
+    )
     assert run.spawns == []
 
     # POSITIVE CONTROL: the same config with a world passed launches.

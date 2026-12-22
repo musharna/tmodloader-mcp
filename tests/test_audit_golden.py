@@ -580,7 +580,7 @@ def test_launch_refuses_each_mode_and_name_it_cannot_honour(tmp_path, monkeypatc
     cases = {
         ("singleplayer", "n43n"): session_mod.NO_HEADLESS_SINGLEPLAYER,
         ("server", "n43n"): session_mod.NO_EMPTY_SERVER,
-        ("solo", "n43n"): "unknown mode 'solo' - expected 'server' or 'server_client'",
+        ("solo", "n43n"): "unknown mode 'solo' - expected 'server_client'",
         ("server_client", " n43n"): "the character name ' n43n' is not the name "
         "a request will carry: a payload naming it reads back as "
         "Request(command='diag', target='n43n', argument=None, request_id=None), "
@@ -639,11 +639,6 @@ def test_the_wsl_path_refusal_shows_a_windows_path_as_windows_spells_it():
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="launch's no-world refusal lists an untranslatable world as "
-    "'Name: None', offering the text None as its Windows path",
-)
 def test_the_no_world_refusal_never_offers_none_as_a_path(tmp_path, monkeypatch):
     _launchable(monkeypatch)
     cfg = _config(tmp_path)
@@ -665,8 +660,7 @@ def test_the_no_world_refusal_never_offers_none_as_a_path(tmp_path, monkeypatch)
     lines = str(listed.value).removeprefix(head).splitlines()
 
     assert lines[0] == "  Alpha: C:\\Saves\\Worlds\\Alpha.wld"
-    # `start_a_session` renders the same fact as NO WINDOWS PATH; this
-    # refusal renders it as the word None.
+    # The words `start_a_session` uses for the same fact.
     assert lines[1] == "  Beta: NO WINDOWS PATH"
 
 

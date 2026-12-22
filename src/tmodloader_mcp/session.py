@@ -2307,10 +2307,8 @@ def launch(
     if mode == "server":
         raise SessionError(NO_EMPTY_SERVER)
 
-    if mode not in {"server", "server_client"}:
-        raise SessionError(
-            f"unknown mode {mode!r} - expected 'server' or 'server_client'"
-        )
+    if mode != "server_client":
+        raise SessionError(f"unknown mode {mode!r} - expected 'server_client'")
 
     # EVERY request is now addressed, so a name `parse` cannot read back
     # intact fails on every call rather than only on targeted ones. Asked
@@ -2365,7 +2363,7 @@ def launch(
         # worlds on THIS disk are a better answer than a guess about one.
         found = inventory.worlds(cfg.save_dir)
         listing = (
-            "\n".join(f"  {w.name}: {w.path_win}" for w in found)
+            "\n".join(f"  {w.name}: {w.path_win or 'NO WINDOWS PATH'}" for w in found)
             if found
             else "  (none in this save directory)"
         )

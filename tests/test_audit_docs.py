@@ -868,14 +868,6 @@ def test_launch_refuses_both_documented_impossible_modes():
     assert "silent for 90s alone, answering\nwithin 30s" in README
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "session.launch's unknown-mode refusal (session.py:2150) says "
-        "\"expected 'server' or 'server_client'\", steering the caller to "
-        "'server' - a mode the launch docstring and README say is refused"
-    ),
-)
 def test_an_unknown_mode_is_refused_naming_only_the_mode_that_works():
     cfg = config_mod.load({})
 

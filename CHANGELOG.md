@@ -21,6 +21,11 @@ keeping, not because they broke a released API.
 
 ### Fixed
 
+- **`launch`'s refusals only recommend what works.** An unknown mode was told
+  "expected 'server' or 'server_client'", and `'server'` is always refused; it
+  now names `'server_client'` alone. The no-world refusal listed a world with
+  no Windows path as `Name: None`; it now says `NO WINDOWS PATH`, as
+  `start_a_session` does.
 - **`restart` can be called again after it failed.** It stops the game before
   it builds, and it forgot the session's mode, port, player and world at the
   stop. So after a compile error the retry refused with "no session to
