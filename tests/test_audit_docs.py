@@ -813,16 +813,7 @@ def test_the_timeouts_the_docstrings_quote_are_the_defaults():
     assert stop_settle.default == session_mod.KILL_SETTLE == 10.0
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "save_snapshots docstring (server.py:1264) promises each snapshot "
-        "'with its age in seconds'; SnapshotOut carries only `taken` (epoch "
-        "seconds) and no age, so a caller reading the description looks for a "
-        "field that is never there"
-    ),
-)
-def test_save_snapshots_reports_each_snapshots_age(fake_install):
+def test_save_snapshots_reports_each_snapshots_age(fake_install, monkeypatch):
     cfg = config_mod.load()
     world = cfg.save_dir / "Worlds" / "Fake.wld"
     world.write_bytes(b"w")
@@ -832,6 +823,7 @@ def test_save_snapshots_reports_each_snapshots_age(fake_install):
         held = json.loads(manifest.read_text(encoding="utf-8"))
         manifest.write_text(json.dumps({**held, "taken": taken}), encoding="utf-8")
 
+    monkeypatch.setattr(saves_mod.time, "time", lambda: 2060.0)
     listed = server_mod.save_snapshots()
     schema = _registered_tools()["save_snapshots"].output_schema
     entry = schema["$defs"]["SnapshotOut"]["properties"]
@@ -841,8 +833,8 @@ def test_save_snapshots_reports_each_snapshots_age(fake_install):
     assert listed["snapshots"][0]["taken"] == 2000.0
     assert "with its age in seconds" in server_mod.save_snapshots.__doc__
 
-    assert "age" in entry
-    assert "age" in listed["snapshots"][0]
+    assert "age_seconds" in entry
+    assert [s["age_seconds"] for s in listed["snapshots"]] == [60.0, 1060.0]
 
 
 # --------------------------------------------------------------------------- #

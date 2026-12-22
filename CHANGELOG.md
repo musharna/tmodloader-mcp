@@ -13,6 +13,8 @@ keeping, not because they broke a released API.
 
 ### Changed
 
+- **`save_snapshots` and `save_snapshot` report `age_seconds`** beside `taken`.
+  The first one's description promised an age and the output had none.
 - **Whole-value patterns end in `\Z`, not `$`.** Without MULTILINE, `$` also
   matches before a trailing newline. The diag line and counter patterns, and
   the drive-path match in `tests/live_capture_check.py`, now say what they

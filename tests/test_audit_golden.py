@@ -1573,12 +1573,14 @@ def test_snapshot_refusals_and_the_listing(install, monkeypatch):
         ("Worlds/Alpha.wld", "Players/n43n.plr"),
         11,
     )
+    monkeypatch.setattr(saves_mod.time, "time", lambda: held.taken + 90.0)
     listed = server_mod.save_snapshots()
     assert listed == {
         "snapshots": [
             {
                 "label": "pre",
                 "taken": held.taken,
+                "age_seconds": pytest.approx(90.0),
                 "files": ["Worlds/Alpha.wld", "Players/n43n.plr"],
                 "size": 11,
             }

@@ -393,26 +393,20 @@ def test_wait_until_with_a_nan_timeout_ends_or_is_refused(tmp_path, monkeypatch)
     assert got.polls <= 1, f"NaN timeout polled the game {got.polls} times"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=TriggerError,
-    reason=(
-        "owner decision: this test wants poll<0 accepted when the first reading "
-        "matches AND refused before any reading is taken. wait_until refuses it "
-        "before asking (TriggerError), so the first half fails"
-    ),
-)
 def test_wait_until_refuses_a_negative_poll_by_name(tmp_path, monkeypatch):
     clock = _Clock()
     _install_clock(monkeypatch, session_mod, clock)
     seen = _waiting_session(tmp_path, monkeypatch, {"items": 0})
 
-    hit = _session(tmp_path).wait_until("items", "==", "0", timeout=5.0, poll=-1.0)
+    # POSITIVE CONTROL: zero, the last value inside the range, is accepted.
+    hit = _session(tmp_path).wait_until("items", "==", "0", timeout=5.0, poll=0.0)
     assert (hit.matched, hit.polls) == (True, 1)
 
     seen.clear()
-    with pytest.raises(ValueError, match=r"poll"):
-        _session(tmp_path).wait_until("items", ">", "0", timeout=5.0, poll=-1.0)
+    # `== 0` is the case that used to be accepted: its first reading matches.
+    for op in ("==", ">"):
+        with pytest.raises(TriggerError, match=r"`poll` is -1\.0"):
+            _session(tmp_path).wait_until("items", op, "0", timeout=5.0, poll=-1.0)
     assert seen == [], "the game was asked before the argument was checked"
 
 
