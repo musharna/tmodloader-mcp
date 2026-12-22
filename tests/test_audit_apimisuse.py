@@ -500,11 +500,10 @@ def test_a_nan_log_watch_timeout_is_refused_at_the_tool_boundary(tmp_path, monke
 def test_an_impossible_port_is_refused_before_anything_is_spawned(
     tmp_path, monkeypatch, port
 ):
-    """`launch` checks the world path and the character name BEFORE spawning,
-    because each otherwise fails as a five-minute readiness timeout that
-    blames the heartbeat. The port gets no check: `-port -1` and
-    `-port 70000` go to the server's command line as given, and the session
-    addresses its server as `port-1` / `port70000`.
+    """`launch` checks the world path, the character name and the port BEFORE
+    spawning, because each otherwise fails as a five-minute readiness timeout
+    that blames the heartbeat. A port no server can listen on is refused by
+    name, and nothing is spawned for it.
     """
     spawned: list[list[str]] = []
     monkeypatch.setattr(session_mod, "_pid_table", lambda cfg: {})
