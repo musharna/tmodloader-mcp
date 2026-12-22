@@ -106,7 +106,7 @@ def _process_state(pid: int) -> str | None:
     """The kernel's state letter for `pid` ("S", "Z", ...), or None if gone."""
     try:
         status = Path(f"/proc/{pid}/status").read_text()
-    except FileNotFoundError:
+    except (FileNotFoundError, ProcessLookupError):
         return None
     for line in status.splitlines():
         if line.startswith("State:"):
