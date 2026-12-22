@@ -22,6 +22,7 @@ import time
 from pathlib import Path
 
 import pytest
+from fake_popen import handing_back
 from mcp.server.mcpserver.exceptions import ToolError
 
 from tmodloader_mcp import api, saves
@@ -740,7 +741,7 @@ def _joinable(monkeypatch, tmp_path, *, spawns, unkillable=frozenset()):
         spawned.append(list(cmd))
         windows.live |= set(spawns)
 
-    monkeypatch.setattr(session_mod.subprocess, "Popen", fake_popen)
+    monkeypatch.setattr(session_mod.subprocess, "Popen", handing_back(fake_popen))
     # The join's readiness poll sleeps 2s per round; the bound is its
     # timeout on time.monotonic, which this does not touch.
     monkeypatch.setattr(session_mod.time, "sleep", lambda _s: None)
@@ -757,14 +758,6 @@ def _tokened_heartbeat(cfg, player: str) -> Path:
     return cfg.artifact(artifacts_for(cfg.mod_name, player).heartbeat, server=False)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "a failed join whose cleanup cannot kill the client it spawned never "
-        "adds that pid to session.started, so stop() leaves it running"
-    ),
-)
 def test_a_client_a_failed_join_could_not_kill_stays_owned_by_the_session(
     tmp_path, monkeypatch
 ):
@@ -818,7 +811,7 @@ def test_a_failed_join_whose_client_died_leaves_the_session_as_it_was(
         windows.live.add(6200)
         _tokened_heartbeat(cfg, "tst2").write_text("world-ready: True\n")
 
-    monkeypatch.setattr(session_mod.subprocess, "Popen", popen_and_load)
+    monkeypatch.setattr(session_mod.subprocess, "Popen", handing_back(popen_and_load))
     session_mod.join(cfg, session, "tst2", timeout=5.0)
 
     assert session.joined == ["tst2"]
@@ -863,7 +856,7 @@ def test_a_rejoin_does_not_return_on_the_previous_clients_heartbeat(
         windows.live.add(6200)
         _tokened_heartbeat(cfg, "tst2").write_text("world-ready: True\n")
 
-    monkeypatch.setattr(session_mod.subprocess, "Popen", popen_and_load)
+    monkeypatch.setattr(session_mod.subprocess, "Popen", handing_back(popen_and_load))
     session_mod.join(cfg, session, "tst2", timeout=5.0)
     assert session.joined == ["tst2"]
     assert session.started == {4808, 5150, 6200}

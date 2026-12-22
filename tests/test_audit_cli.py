@@ -461,7 +461,7 @@ def test_log_watch_without_contains_is_refused_by_name(log_install):
 
 
 def test_log_watch_refuses_a_negative_poll_by_name(log_install):
-    got = server_mod.log_watch("client.log", "booting", timeout=1, poll=-1)
+    got = server_mod.log_watch("client.log", "booting", timeout=1, poll=1)
     assert (got["matched"], got["lines"]) == (True, ["[main] booting"])
 
     with pytest.raises(ToolError) as refused:

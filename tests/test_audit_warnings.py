@@ -414,15 +414,6 @@ def _spawned(pid_dir: Path, expected: int) -> dict[int, str]:
     return {int(p.name): _await_file(p) for p in pid_dir.iterdir()}
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=Reproduced,
-    reason=(
-        "session.launch drops both Popen objects while the game runs: a "
-        "ResourceWarning per spawn, and under -W error the child is never "
-        "queued for reaping"
-    ),
-)
 def test_launch_keeps_hold_of_the_processes_it_spawns(tmp_path, monkeypatch):
     """`launch` spawns the server and the client with `subprocess.Popen(...)`
     as a bare statement (session.py:2235 and :2245). The Popen is freed while
@@ -467,14 +458,6 @@ def test_launch_keeps_hold_of_the_processes_it_spawns(tmp_path, monkeypatch):
     _no_resource_warning(seen)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=Reproduced,
-    reason=(
-        "session.join drops its Popen while the client runs: a ResourceWarning, "
-        "and under -W error the child is never queued for reaping"
-    ),
-)
 def test_join_keeps_hold_of_the_client_it_spawns(tmp_path, monkeypatch):
     """The same bare `subprocess.Popen(...)` at session.py:2378, for a second
     client. The control: the join succeeded, the joined client ran with the

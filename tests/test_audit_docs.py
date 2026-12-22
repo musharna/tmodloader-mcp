@@ -467,15 +467,7 @@ def test_tmodloader_dir_defaults_to_steams_layout():
     assert str(config_mod.load({"TMODLOADER_DIR": "/x/tml"}).tml_dir) == "/x/tml"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "README.md:389 says the server REFUSES TO START when "
-        "TMODLOADER_MOD_SOURCE_WIN contradicts TMODLOADER_MOD_SOURCE; "
-        "server.main() starts regardless and only each tool call refuses"
-    ),
-)
-def test_contradicting_mod_source_paths_stop_the_server_starting(
+def test_contradicting_mod_source_paths_make_every_tool_refuse_as_documented(
     fake_install, monkeypatch, tmp_path
 ):
     mounted = Path("/mnt/c/Users/someone/ModSources/FakeMod")
@@ -496,32 +488,26 @@ def test_contradicting_mod_source_paths_stop_the_server_starting(
     monkeypatch.setattr(server_mod.mcp, "run", lambda *a, **k: started.append(a))
     # `main` parses its command line, and pytest's is not one it accepts.
     monkeypatch.setattr(sys, "argv", ["tmodloader-mcp"])
-    with pytest.raises(config_mod.ConfigError):
-        server_mod.main()
-    assert started == []
+    # The server itself starts, so a client is shown the reason by the tool.
+    server_mod.main()
+    assert started == [()]
+    readme = _normalised((REPO / "README.md").read_text("utf-8"))
+    assert (
+        "If you set both to different places, every tool refuses and says so" in readme
+    )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "config.load docstring (config.py:212) says existence is checked IN "
-        "load, at server start; load() returns a Config for a missing "
-        "tModLoader directory and nothing reports it until check() runs on a "
-        "tool call"
-    ),
-)
-def test_load_checks_that_the_install_exists(tmp_path):
+def test_load_leaves_a_missing_install_to_check_as_documented(tmp_path):
     env = {
         "TMODLOADER_DIR": str(tmp_path / "no-such-install"),
         "TMODLOADER_SAVE_DIR": str(tmp_path),
         "TMODLOADER_MOD_SOURCE": str(tmp_path),
     }
-    # Positive control: check() does report it.
     problems = config_mod.check(config_mod.load(env))
     assert f"no tModLoader install at {tmp_path / 'no-such-install'}" in problems[0]
 
-    with pytest.raises(config_mod.ConfigError):
-        config_mod.load(env)
+    doc = _normalised(config_mod.load.__doc__)
+    assert "it never raises. `check` is what looks at the disk" in doc
 
 
 # --------------------------------------------------------------------------- #
@@ -1155,20 +1141,18 @@ def test_any_n_a_spelling_the_contract_allows_becomes_null():
     assert diag_mod.parse("a: N/A (not loaded)") == {"a": None}
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "MOD_CONTRACT.md:398 says a plain integer arrives as an integer "
-        "'whatever you called the field'; diag._TEXT_FIELDS keeps seven names "
-        "(player, directive, version, ...) as strings, so a counter a mod "
-        "names `directive` arrives as '5'"
-    ),
-)
-def test_a_plain_integer_is_a_count_whatever_the_field_is_called():
+def test_the_contract_names_every_field_that_stays_text():
     # Positive control: an arbitrary new name IS typed by shape.
     assert diag_mod.parse("brand-new-counter: 5") == {"brand-new-counter": 5}
 
-    assert diag_mod.parse("directive: 5") == {"directive": 5}
+    contract = _normalised((REPO / "docs" / "MOD_CONTRACT.md").read_text("utf-8"))
+    listed = re.search(
+        r"names are text and stay strings whatever they hold: (.+?)\.", contract
+    )
+    named = set(re.findall(r"`([\w-]+)`", listed.group(1)))
+    assert named == diag_mod._TEXT_FIELDS
+    for name in named:
+        assert diag_mod.parse(f"{name}: 5") == {name: "5"}
 
 
 # --------------------------------------------------------------------------- #
@@ -1292,6 +1276,27 @@ def test_what_the_harness_clears_before_a_launch(tmp_path):
 # --------------------------------------------------------------------------- #
 
 
+COUNT_WORDS = [
+    "zero",
+    "one",
+    "two",
+    "three",
+    "four",
+    "five",
+    "six",
+    "seven",
+    "eight",
+    "nine",
+    "ten",
+    "eleven",
+    "twelve",
+    "thirteen",
+    "fourteen",
+    "fifteen",
+    "sixteen",
+]
+
+
 def _responder_sources() -> set[str]:
     return {p.name for p in RESPONDER.glob("*.cs")}
 
@@ -1301,46 +1306,27 @@ def _compiled_by_the_test_project() -> set[str]:
     return set(re.findall(r'<Compile Include="\.\./(\w+\.cs)" />', project))
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "responder/README.md:217-221 says THREE files are excluded from "
-        "responder/tests (FrameShot, DevResponder, DevMutations) and the "
-        "template compiles 'all eleven'; there are 13 files and DevChat.cs and "
-        "DevCommandBridge.cs are also excluded, so 5 go uncompiled in CI"
-    ),
-)
 def test_the_responder_readme_counts_the_files_ci_compiles():
     text = _normalised((RESPONDER / "README.md").read_text(encoding="utf-8"))
-    excluded_doc = re.search(
-        r"Three files are excluded from that project: `(\w+\.cs)`, `(\w+\.cs)` "
-        r"and `(\w+\.cs)`",
-        text,
+    said, files = re.search(
+        r"(\w+) files are excluded from that project: (.+?) need Terraria", text
     ).groups()
+    excluded_doc = re.findall(r"`(\w+\.cs)`", files)
     excluded = _responder_sources() - _compiled_by_the_test_project()
 
-    # Positive control: the three it names are indeed excluded.
-    assert set(excluded_doc) <= excluded
-    assert "compiles all eleven files" in text
-
-    assert len(_responder_sources()) == 11
-    assert excluded == set(excluded_doc)
+    assert set(excluded_doc) == excluded
+    assert said == COUNT_WORDS[len(excluded)].capitalize()
+    assert f"compiles all {COUNT_WORDS[len(_responder_sources())]} files" in text
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "template/README.md:59-62 says responder/tests compiles 'eight of the "
-        "eleven files' and 'the other three' need Terraria; it compiles 8 of "
-        "13 and leaves 5 out"
-    ),
-)
 def test_the_template_readme_counts_the_files_ci_compiles():
     text = _normalised((REPO / "template" / "README.md").read_text("utf-8"))
     compiled = _compiled_by_the_test_project()
 
-    # Positive control: "eight" is right.
-    assert "compiles eight of the eleven files" in text
-    assert len(compiled) == 8 and compiled <= _responder_sources()
-
-    assert len(_responder_sources()) == 11
+    sources = _responder_sources()
+    assert compiled <= sources
+    n, every = COUNT_WORDS[len(compiled)], COUNT_WORDS[len(sources)]
+    left = COUNT_WORDS[len(sources - compiled)]
+    assert f"compiles {n} of the {every} files" in text
+    assert f"the other {left} need Terraria" in text
+    assert f"This compiles all {every} against" in text

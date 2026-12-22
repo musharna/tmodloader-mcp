@@ -33,6 +33,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from fake_popen import handing_back
 
 from tmodloader_mcp import api, build, saves
 from tmodloader_mcp import config as config_mod
@@ -462,7 +463,9 @@ def _launchable(tmp_path, monkeypatch, table: ProcessTable, wait):
     table.install(monkeypatch)
     spawned = iter((4808, 5150))
     monkeypatch.setattr(
-        session_mod.subprocess, "Popen", lambda cmd, **k: table.live.add(next(spawned))
+        session_mod.subprocess,
+        "Popen",
+        handing_back(lambda cmd, **k: table.live.add(next(spawned))),
     )
     monkeypatch.setattr(session_mod, "_wait_ready", wait)
     return FakeCfg(tmp_path)
@@ -501,13 +504,6 @@ def test_an_interrupted_launch_kills_what_it_spawned_and_reraises_the_interrupt(
     assert (sess.started, table2.aimed) == ({4808, 5150}, [])
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "launch's unwind reads a failed pid query as 'nothing spawned', so a "
-        "failed launch leaves its game running and says nothing about it"
-    ),
-)
 def test_a_launch_whose_unwind_query_fails_does_not_orphan_silently(
     tmp_path, monkeypatch
 ):
@@ -543,7 +539,9 @@ def _joinable(tmp_path, monkeypatch, table: ProcessTable, ready):
     """A running session (4808 server, 5150 client); spawning adds 6100."""
     table.install(monkeypatch)
     monkeypatch.setattr(
-        session_mod.subprocess, "Popen", lambda cmd, **k: table.live.add(6100)
+        session_mod.subprocess,
+        "Popen",
+        handing_back(lambda cmd, **k: table.live.add(6100)),
     )
     monkeypatch.setattr(session_mod, "_client_is_ready", ready)
     monkeypatch.setattr(session_mod.time, "sleep", lambda s: None)
@@ -586,13 +584,6 @@ def test_an_interrupted_join_kills_only_its_own_client_and_reraises(
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "join's unwind treats a failed pid query as 'nothing stranded', so it "
-        "never calls stop and the spawned client is orphaned with no note"
-    ),
-)
 def test_a_join_whose_unwind_query_fails_does_not_orphan_silently(
     tmp_path, monkeypatch
 ):

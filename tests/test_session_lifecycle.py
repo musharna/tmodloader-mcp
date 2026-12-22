@@ -17,6 +17,7 @@ import zlib
 from pathlib import Path
 
 import pytest
+from fake_popen import handing_back
 
 from tmodloader_mcp import session as session_mod
 from tmodloader_mcp.session import Session
@@ -546,7 +547,7 @@ def _fake_launch_world(monkeypatch, *, existing, after, ready_raises):
         # helper break when that changes rather than when behaviour does.
         windows.live |= set(after)
 
-    monkeypatch.setattr(session_mod.subprocess, "Popen", fake_popen)
+    monkeypatch.setattr(session_mod.subprocess, "Popen", handing_back(fake_popen))
 
     def fake_wait(cfg, *, mode, player, timeout, port=None):
         if ready_raises:
@@ -713,7 +714,7 @@ class _ScriptedLaunch:
             real_clear(cfg, **kwargs)
 
         monkeypatch.setattr(session_mod, "_pid_table", pid_table)
-        monkeypatch.setattr(session_mod.subprocess, "Popen", popen)
+        monkeypatch.setattr(session_mod.subprocess, "Popen", handing_back(popen))
         monkeypatch.setattr(session_mod, "_wait_ready", wait)
         monkeypatch.setattr(session_mod, "_clear_stale_artifacts", clear)
 
@@ -1582,10 +1583,11 @@ def test_a_spawn_that_fails_halfway_does_not_leak_the_half_that_started(monkeypa
             raise OSError("the client could not be started")
         windows.live.add(4808)
 
-    monkeypatch.setattr(session_mod.subprocess, "Popen", half_a_spawn)
+    monkeypatch.setattr(session_mod.subprocess, "Popen", handing_back(half_a_spawn))
 
-    with pytest.raises(OSError):
+    with pytest.raises(session_mod.SessionError, match="could not start") as refused:
         session_mod.launch(FakeCfg(Path("/tmp")), "server_client", port=1)
+    assert isinstance(refused.value.__cause__, OSError)
 
     assert windows.aimed == [4808], (
         "the server it had already started was left running when the client "
@@ -1626,7 +1628,7 @@ def _joinable(monkeypatch, tmp_path, *, spawns, ready_for=None, delay_ready=0):
     def fake_popen(*a, **k):
         windows.live |= set(spawns)
 
-    monkeypatch.setattr(session_mod.subprocess, "Popen", fake_popen)
+    monkeypatch.setattr(session_mod.subprocess, "Popen", handing_back(fake_popen))
 
     real_ready = session_mod._client_is_ready
 

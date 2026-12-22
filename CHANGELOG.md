@@ -23,6 +23,20 @@ keeping, not because they broke a released API.
 
 ### Fixed
 
+- **A failed `launch` or `join` says when it may have left the game running.** If
+  the process query failed during the cleanup, that read as "nothing started" and
+  the game stayed up with no mention. A client a failed `join` could not close now
+  belongs to the session, so `stop` closes it.
+- **`launch` and `join` name a missing `dotnet.exe`** instead of failing with a
+  bare "Error executing tool".
+- **The processes `launch` and `join` start are reaped once they exit**, at the
+  next start or `stop`, rather than left as zombies.
+- **`log_watch` refuses a bad `poll` whatever the log holds.** A `poll` of 0 or
+  less was accepted when the first read already matched.
+- **Six documents match the code.** Two contradicting mod source paths make every
+  tool refuse; the server does start. `MOD_CONTRACT.md` lists the eight fields
+  that stay text. The responder and template READMEs count thirteen files, five of
+  them not compiled in CI.
 - **`launch`'s refusals only recommend what works.** An unknown mode was told
   "expected 'server' or 'server_client'", and `'server'` is always refused; it
   now names `'server_client'` alone. The no-world refusal listed a world with
@@ -141,9 +155,8 @@ keeping, not because they broke a released API.
   a rotation that never happened, and an oversized head length crashed the
   call with `OverflowError` or `MemoryError`.
 - **`log_watch` refuses `timeout=NaN`**, which waited forever while holding
-  the server's tool lock. A NaN or negative `poll` is refused by name when the
-  watch has to wait, instead of failing inside `time.sleep` with a message
-  naming no argument; a watch whose first read matches still answers.
+  the server's tool lock. A NaN or negative `poll` is refused by name instead
+  of failing inside `time.sleep` with a message naming no argument.
 - **A chained `log_watch` no longer misses the line after the first match.**
   On a match, `next_offset` now points just past the last line returned, not
   past everything the watch read, so a second watch resumed from it sees the

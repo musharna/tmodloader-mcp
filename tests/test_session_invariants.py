@@ -21,6 +21,7 @@ import time
 from pathlib import Path
 
 import pytest
+from fake_popen import Exited, handing_back
 from test_session_edges import SELF, FakeCfg, _png, _sleep_hook
 
 from tmodloader_mcp import session as session_mod
@@ -506,7 +507,9 @@ def test_a_failed_join_that_started_nothing_and_one_whose_cleanup_leaked(
 
     # Nothing new in the table: nothing to stop, the timeout is the error.
     monkeypatch.setattr(session_mod, "_pid_table", lambda c: {})
-    monkeypatch.setattr(session_mod.subprocess, "Popen", lambda cmd, **kw: None)
+    monkeypatch.setattr(
+        session_mod.subprocess, "Popen", handing_back(lambda cmd, **kw: None)
+    )
     with pytest.raises(SessionError, match="did not report") as plain:
         session_mod.join(cfg, running, "Other", timeout=0.05)
     assert not getattr(plain.value, "__notes__", None)
@@ -517,13 +520,63 @@ def test_a_failed_join_that_started_nothing_and_one_whose_cleanup_leaked(
     with pytest.raises(SessionError, match="did not report") as leaked:
         session_mod.join(cfg, running, "Other", timeout=0.05)
     assert any("process query failed" in n for n in leaked.value.__notes__)
-    assert running.joined == [] and running.started == set()
+    # Maybe still running, so the session keeps it: `stop` can check again.
+    assert running.joined == [] and running.started == {99}
+    assert running.stamps == {99: "1"}
+
+
+def test_a_spawn_that_never_happened_leaves_no_warning_about_leftovers(
+    cfg, monkeypatch
+):
+    """The note says what the call started may still be running, so it needs a start."""
+
+    def refuses(cmd, **kw):
+        raise FileNotFoundError(2, "No such file or directory", str(cfg.dotnet))
+
+    tables = iter([{}, None, {99: "1"}])
+    monkeypatch.setattr(session_mod, "_pid_table", lambda c: next(tables))
+    running = Session(cfg=cfg, mode="server_client", port=7810, player=SELF)
+    monkeypatch.setattr(session_mod.subprocess, "Popen", refuses)
+    with pytest.raises(SessionError, match="could not start") as refused:
+        session_mod.join(cfg, running, "Other", timeout=0.05)
+    assert not getattr(refused.value, "__notes__", None)
+
+    # POSITIVE CONTROL: the same broken query after a real start is reported.
+    tables = iter([{}, None])
+    monkeypatch.setattr(
+        session_mod.subprocess, "Popen", handing_back(lambda cmd, **kw: None)
+    )
+    monkeypatch.setattr(session_mod, "_client_is_ready", lambda c, p: False)
+    with pytest.raises(SessionError, match="did not report") as blind:
+        session_mod.join(cfg, running, "Other", timeout=0.0)
+    assert blind.value.__notes__ == [session_mod._UNWIND_BLIND]
+
+
+def test_a_handle_is_held_until_its_process_exits(cfg, monkeypatch):
+    class Running:
+        def poll(self):
+            return None
+
+    alive, new = Running(), Running()
+    monkeypatch.setattr(session_mod, "_pid_table", lambda c: {})
+    monkeypatch.setattr(session_mod, "_children", [Exited(), alive])
+    running = Session(cfg=cfg, mode="server_client", port=7810, player=SELF)
+    assert session_mod.stop(cfg, running) == []
+    assert session_mod._children == [alive]
+
+    # The next start reaps too, and holds the one it made.
+    session_mod._children.append(Exited())
+    monkeypatch.setattr(session_mod.subprocess, "Popen", lambda cmd, **kw: new)
+    session_mod._spawn(cfg, ["game"])
+    assert session_mod._children == [alive, new]
 
 
 def test_a_join_whose_pids_cannot_be_recorded_says_so(cfg, monkeypatch):
     running = Session(cfg=cfg, mode="server_client", port=7810, player=SELF)
     monkeypatch.setattr(session_mod, "_client_is_ready", lambda c, p: True)
-    monkeypatch.setattr(session_mod.subprocess, "Popen", lambda cmd, **kw: None)
+    monkeypatch.setattr(
+        session_mod.subprocess, "Popen", handing_back(lambda cmd, **kw: None)
+    )
     tables = iter([{}, None])
     monkeypatch.setattr(session_mod, "_pid_table", lambda c: next(tables))
 

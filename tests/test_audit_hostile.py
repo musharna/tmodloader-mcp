@@ -30,6 +30,7 @@ import zipfile
 from pathlib import Path
 
 import pytest
+from fake_popen import handing_back
 from plr_fixture import PLR_KEY, cbc_encrypt, plr_bytes, plr_plaintext
 
 from tmodloader_mcp import api, captures, inventory, logs, saves
@@ -663,7 +664,7 @@ def test_a_port_outside_the_tcp_range_is_refused_before_anything_starts(
         raise _Spawned(cmd[0])
 
     monkeypatch.setattr(session_mod, "_pid_table", lambda _cfg: {})
-    monkeypatch.setattr(session_mod.subprocess, "Popen", popen)
+    monkeypatch.setattr(session_mod.subprocess, "Popen", handing_back(popen))
 
     # POSITIVE CONTROL: an ordinary port reaches the server's command line.
     with pytest.raises(_Spawned):

@@ -311,15 +311,16 @@ def test_log_watch_refuses_a_negative_poll_by_name(tmp_path, monkeypatch):
     clock = _Clock()
     _install_clock(monkeypatch, logs_mod, clock)
 
-    # Control: the same negative poll is harmless when the first look matches,
-    # which is why the bug only shows on a wait that has to wait.
-    hit = logs_mod.watch_for(tmp_path, "client.log", contains="hit", poll=-1.0)
+    # Control: the same watch with a usable poll finds the line.
+    hit = logs_mod.watch_for(tmp_path, "client.log", contains="hit", poll=1.0)
     assert (hit.matched, hit.lines) == (True, ["hit"])
 
-    with pytest.raises(ValueError, match=r"poll"):
-        logs_mod.watch_for(
-            tmp_path, "client.log", contains="never", timeout=5.0, poll=-1.0
-        )
+    # Refused whether or not the first look would have matched.
+    for contains in ("never", "hit"):
+        with pytest.raises(ValueError, match=r"poll"):
+            logs_mod.watch_for(
+                tmp_path, "client.log", contains=contains, timeout=5.0, poll=-1.0
+            )
 
 
 # ---- Session.wait_until ---------------------------------------------------------

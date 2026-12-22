@@ -214,11 +214,11 @@ compile line**, and CI runs it on a machine with no tModLoader installed. That
 is a stronger claim than reading the source and seeing no `using Biomancy` — it
 is checked by the compiler on every push.
 
-Three files are excluded from that project: `FrameShot.cs`, `DevResponder.cs`
-and `DevMutations.cs` need Terraria, XNA and `ModSystem`, none of which exist on
-a build runner. They are covered by source-scan contract tests plus a live run
+Five files are excluded from that project: `FrameShot.cs`, `DevResponder.cs`,
+`DevMutations.cs`, `DevChat.cs` and `DevCommandBridge.cs` need Terraria, XNA or
+tModLoader, none of which exist on a build runner. They are covered by source-scan contract tests plus a live run
 against a real game — and by
-[`template/`](../template/), a whole mod that compiles all eleven files against
+[`template/`](../template/), a whole mod that compiles all thirteen files against
 a real tModLoader. That template is also the worked example of everything on
 this page: it is the subclass, the diag grammar and the opt-in line, in a mod
 you can build.

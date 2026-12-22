@@ -2286,6 +2286,48 @@ def world_problem(world: str) -> str | None:
     return None
 
 
+#: Every process started here that has not been seen to exit. A dropped `Popen`
+#: warns "still running" and leaves a zombie, and a launch that fails hands back
+#: no session to hold one. Not what `stop` kills: these are the WSL-side ends,
+#: `Session.started` is the game.
+_children: list[subprocess.Popen] = []
+
+
+def _reap() -> None:
+    """Let go of the children that have exited; `poll` is what reaps one."""
+    _children[:] = [child for child in _children if child.poll() is None]
+
+
+def _spawn(cfg: Config, cmd: list[str]) -> None:
+    """Start one game process, or refuse naming the runtime that would not start."""
+    _reap()
+    try:
+        _children.append(
+            subprocess.Popen(
+                cmd,
+                cwd=str(cfg.tml_dir),
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                stdin=subprocess.DEVNULL,
+            )
+        )
+    except OSError as refused:
+        raise SessionError(
+            f"could not start {cfg.dotnet}: {refused}. That is the runtime "
+            "bundled with tModLoader; check TMODLOADER_DIR, and that the "
+            "install is complete."
+        ) from refused
+
+
+#: Attached to a failed `launch` or `join` when the query that would say what
+#: it left running fails too. Reading that as "nothing" left a game up in silence.
+_UNWIND_BLIND = (
+    "the process query failed during cleanup, so what this call started may "
+    "still be running and no session owns it. Close tModLoader by hand; the "
+    "next launch refuses while one is running."
+)
+
+
 def launch(
     cfg: Config,
     mode: str,
@@ -2403,24 +2445,14 @@ def launch(
     # between the two - the very interrupt the comment below cites as the case
     # that matters most. A leak the block was written to close, one statement
     # above where the block began.
+    spawned = False
     try:
-        subprocess.Popen(
-            server_cmd,
-            cwd=str(cfg.tml_dir),
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            stdin=subprocess.DEVNULL,
-        )
+        _spawn(cfg, server_cmd)
+        spawned = True
 
         if mode == "server_client":
             client_cmd = _client_join_cmd(cfg, port, player)
-            subprocess.Popen(
-                client_cmd,
-                cwd=str(cfg.tml_dir),
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                stdin=subprocess.DEVNULL,
-            )
+            _spawn(cfg, client_cmd)
 
         _wait_ready(cfg, mode=mode, player=player, timeout=timeout, port=port)
     except BaseException as failure:
@@ -2438,8 +2470,12 @@ def launch(
         # do not derive from Exception.
         # Tolerant of a broken query HERE, unlike everywhere else: this is the
         # unwind of a launch that already failed, and raising would replace
-        # the error that explains why - see _tml_pids_or_empty.
-        salvage = _pid_table(cfg) or {}
+        # the error that explains why. So the note says it instead.
+        salvage = _pid_table(cfg)
+        if salvage is None:
+            salvage = {}
+            if spawned:
+                failure.add_note(_UNWIND_BLIND)
         session.started = set(salvage) - existing
         session.stamps = {pid: salvage[pid] for pid in session.started}
         try:
@@ -2559,14 +2595,10 @@ def join(
     # owns the process until it can hand it back. A client that starts and
     # never becomes ready would otherwise stay up held by nobody, because this
     # function never returned and the session never learned its pid.
+    spawned = False
     try:
-        subprocess.Popen(
-            client_cmd,
-            cwd=str(cfg.tml_dir),
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            stdin=subprocess.DEVNULL,
-        )
+        _spawn(cfg, client_cmd)
+        spawned = True
 
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
@@ -2590,23 +2622,31 @@ def join(
         # today. Aimed at a throwaway session holding only what THIS call
         # started, so a failed join cannot take down the client that was
         # already running.
-        stranded_table = _pid_table(cfg) or {}
+        stranded_table = _pid_table(cfg)
+        if stranded_table is None:
+            stranded_table = {}
+            if spawned:
+                failure.add_note(_UNWIND_BLIND)
         stranded = set(stranded_table) - before
         if stranded:
+            throwaway = Session(
+                cfg=cfg,
+                mode=session.mode,
+                port=session.port,
+                player=player,
+                world=session.world,
+                started=stranded,
+                stamps={pid: stranded_table[pid] for pid in stranded},
+            )
             try:
-                stop(
-                    cfg,
-                    Session(
-                        cfg=cfg,
-                        mode=session.mode,
-                        port=session.port,
-                        player=player,
-                        world=session.world,
-                        started=stranded,
-                        stamps={pid: stranded_table[pid] for pid in stranded},
-                    ),
-                )
+                stop(cfg, throwaway)
             except SessionError as leak:
+                # Still running, so the REAL session takes it over: dropped
+                # here it would be a client that `stop` cannot reach.
+                session.started |= throwaway.started
+                session.stamps.update(
+                    {pid: stranded_table[pid] for pid in throwaway.started}
+                )
                 # Attached, not raised over - same rule `launch` follows. Why
                 # the join failed is what the caller acts on; that a process
                 # also survived cleanup is something they need told, not
@@ -2920,6 +2960,7 @@ def stop(
         _release_trigger(cfg, player=player, port=session.port)
 
     session.started = survivors
+    _reap()
 
     if survivors:
         raise SessionError(

@@ -224,8 +224,9 @@ def _setting(src, key: str, default: str) -> str:
 def load(env: dict[str, str] | None = None) -> Config:
     """Resolve configuration from the environment.
 
-    Existence is checked HERE rather than at first use. A missing tModLoader
-    directory should say so when the server starts, not sixty seconds into a
+    Reads names only; it never raises. `check` is what looks at the disk, and
+    every tool that needs the configuration runs it first, so a missing
+    tModLoader directory is refused at the first call, not sixty seconds into a
     launch that was never going to work.
 
     THE WINDOWS MOD SOURCE IS DERIVED, NOT DEFAULTED. It used to have a default

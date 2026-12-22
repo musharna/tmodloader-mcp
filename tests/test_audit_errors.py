@@ -476,12 +476,6 @@ def test_a_build_whose_dotnet_cannot_start_is_refused_naming_it(served):
     assert str(dotnet) in _refusal("build_mod", {"timeout": 30})
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="launch() re-raises Popen's FileNotFoundError when dotnet.exe cannot "
-    "be started, so the launch tool is a masked crash rather than a refusal "
-    "naming the path",
-)
 def test_a_launch_whose_dotnet_cannot_start_is_refused_naming_it(served):
     dotnet = _script(served.dotnet, "exit 0")
 
