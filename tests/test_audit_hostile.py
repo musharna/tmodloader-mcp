@@ -653,14 +653,6 @@ class _Spawned(Exception):
     """Raised by the fake Popen so a test learns a launch got as far as a spawn."""
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=_Spawned,
-    reason="session.launch accepts any int port and spawns the server with "
-    "it; for a port outside 1-65535 DevArtifacts.ServerAddress returns null "
-    "while server_address() says 'port70000', so the launch waits out its "
-    "whole timeout on files the mod never writes",
-)
 def test_a_port_outside_the_tcp_range_is_refused_before_anything_starts(
     tmp_path, monkeypatch
 ):

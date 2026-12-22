@@ -346,6 +346,11 @@ keeping, not because they broke a released API.
   Python.** On 3.14 it read as "there is no capture called ..." and on 3.12
   and 3.13 as "cannot be looked up"; it is now "cannot be looked up"
   everywhere.
+- **`launch` refuses a port outside 1-65535 before anything starts.** `0`,
+  `-1` or `70000` was handed to the server, which can never become ready on
+  it, so the call waited out its whole timeout and then blamed the heartbeat.
+- The refusal of a WSL world path shows its example Windows path with single
+  backslashes, as Windows spells it, instead of doubled ones.
 
 ## [0.8.0] - 2026-11-19
 

@@ -501,11 +501,6 @@ def test_a_nan_log_watch_timeout_is_refused_at_the_tool_boundary(tmp_path, monke
     assert len(slept) <= 1, f"a refused NaN still polled {len(slept)} times"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="session.launch accepts port -1/70000 and spawns the game with it",
-)
 @pytest.mark.parametrize("port", [-1, 70000])
 def test_an_impossible_port_is_refused_before_anything_is_spawned(
     tmp_path, monkeypatch, port

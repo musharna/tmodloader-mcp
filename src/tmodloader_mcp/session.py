@@ -2217,8 +2217,8 @@ def world_problem(world: str) -> str | None:
         return (
             f"world path {world!r} is a WSL path. tModLoader runs as a Windows "
             "process and cannot resolve /mnt/c - pass a Windows path such as "
-            r"C:\\Users\\you\\Documents\\My Games\\Terraria\\tModLoader"
-            r"\\Worlds\\Yours.wld (set TMODLOADER_WORLD_WIN)."
+            r"C:\Users\you\Documents\My Games\Terraria\tModLoader"
+            r"\Worlds\Yours.wld (set TMODLOADER_WORLD_WIN)."
         )
 
     if not world.lower().endswith(".wld"):
@@ -2279,6 +2279,16 @@ def launch(
     problem = _player_problem(player)
     if problem:
         raise SessionError(problem)
+
+    # Asked of `server_address` rather than re-stated here, because that is the
+    # rule the mod applies to its own `-port`: a port it returns None for is one
+    # the server's answers will never be named by.
+    if server_address(port) is None:
+        raise SessionError(
+            f"port {port} is not one a server can listen on - pass one from 1 to "
+            "65535. Refused before anything starts, because a server given it "
+            "never becomes ready and the timeout would blame the heartbeat."
+        )
 
     _refuse_nan(SessionError, timeout=timeout)
 
