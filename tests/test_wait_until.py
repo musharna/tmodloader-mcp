@@ -510,6 +510,24 @@ def test_every_other_operator_needs_a_value(monkeypatch):
     assert seen == []
 
 
+@pytest.mark.parametrize("poll", [-1.0, float("-inf")])
+def test_a_negative_poll_is_refused_as_a_trigger_error_before_a_diag(monkeypatch, poll):
+    """It used to cost a whole diag and then fail inside `time.sleep`, with a
+    ValueError naming nothing the caller passed - and only when the first
+    reading did not match. The type is the one every other refusal here has."""
+    clock = _Clock()
+    clock.install(monkeypatch)
+    seen = _watching(monkeypatch, [{**_FIELDS, "vats": 0}, _FIELDS], clock=clock)
+
+    with pytest.raises(TriggerError, match=rf"`poll` is {poll}"):
+        _session().wait_until("items", "==", "1", timeout=60.0, poll=poll)
+    assert seen == [], "the game was asked before the argument was checked"
+
+    # POSITIVE CONTROL: zero is the smallest interval, and still polls again.
+    got = _session().wait_until("vats", ">", "0", timeout=60.0, poll=0.0)
+    assert (got.matched, got.polls) == (True, 2)
+
+
 # ---- the real clock, once --------------------------------------------------
 
 

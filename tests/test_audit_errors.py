@@ -339,11 +339,6 @@ class _Clock:
         self.now += seconds
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="wait_until(poll=-1) takes a diag, then fails with time.sleep's "
-    "'sleep length must be non-negative', which names neither `poll` nor -1",
-)
 def test_wait_until_refuses_a_negative_poll_by_name(monkeypatch):
     taken = []
 

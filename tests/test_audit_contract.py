@@ -612,12 +612,6 @@ def test_log_watch_judges_a_negative_poll_the_same_whatever_the_log_says(cfg):
     assert outcome("loaded") == outcome("never written")
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="wait_until never validates poll: a negative one is accepted when "
-    "the first poll matches and fails as 'sleep length must be "
-    "non-negative' after a full diag when it does not",
-)
 def test_wait_until_judges_a_negative_poll_the_same_whatever_the_game_says(
     cfg, monkeypatch
 ):

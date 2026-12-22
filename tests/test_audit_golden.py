@@ -748,11 +748,6 @@ def _no_such_field(side: str, fields: str) -> str:
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="wait_until's unknown-field refusal says 'the server reports' for "
-    "every dump with a side line, client dumps included",
-)
 def test_an_unknown_field_refusal_names_the_side_that_was_asked(tmp_path, monkeypatch):
     server = _session_answering(
         monkeypatch, tmp_path, {"side": "server netmode=2", "vats": 3}

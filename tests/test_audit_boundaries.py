@@ -395,10 +395,11 @@ def test_wait_until_with_a_nan_timeout_ends_or_is_refused(tmp_path, monkeypatch)
 
 @pytest.mark.xfail(
     strict=True,
-    raises=AssertionError,
+    raises=TriggerError,
     reason=(
-        "Session.wait_until: poll<0 is not refused; after one diag round trip "
-        "it fails in time.sleep with 'sleep length must be non-negative'"
+        "owner decision: this test wants poll<0 accepted when the first reading "
+        "matches AND refused before any reading is taken. wait_until refuses it "
+        "before asking (TriggerError), so the first half fails"
     ),
 )
 def test_wait_until_refuses_a_negative_poll_by_name(tmp_path, monkeypatch):

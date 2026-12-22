@@ -706,13 +706,6 @@ def test_a_capture_interrupted_while_waiting_for_its_reply_releases_the_lock(
 # ---- budgets: a wait must not sleep past what is left of it ------------------
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "_await_file sleeps a fixed 0.5s per poll whatever is left of its "
-        "budget, so a short timeout is overshot by up to 0.5s"
-    ),
-)
 def test_waiting_for_a_file_does_not_sleep_past_its_own_deadline(tmp_path, monkeypatch):
     """session.py:1762 is `time.sleep(0.5)`, unclamped. `stop`'s settle poll
     and `wait_until` both sleep `min(poll, left)` - `stop`'s docstring says

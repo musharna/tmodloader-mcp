@@ -843,16 +843,20 @@ def _check_comparison(op: str, value: str | None) -> None:
         raise TriggerError(f"`{op}` needs a value to compare the field against")
 
 
-def _unknown_field_message(field: str, fields: dict[str, Any]) -> str:
+def _unknown_field_message(field: str, fields: dict[str, Any], *, server: bool) -> str:
     """Name the fields that DO exist, which is what makes this actionable.
 
     A misspelled field is the commonest reason a wait never matches, and the
     real names are right there in the dump that was just read - so a refusal
     that withheld them would send the reader to take the diag by hand that this
     call already took.
+
+    `server` is the side the caller ASKED, not one guessed from the dump: a
+    client's dump carries a `side` line too, so its presence named the server
+    for every client misspelling.
     """
     return (
-        f"the {'server' if 'side' in fields else 'game'} reports no field named "
+        f"the {'server' if server else 'client'} reports no field named "
         f"{field!r}, so no amount of waiting will produce one. It reports: "
         f"{', '.join(sorted(fields))}. Indented list bodies (`records`) are not "
         "fields and cannot be waited on."
@@ -1702,6 +1706,15 @@ class Session:
         """
         _check_comparison(op, value)
         _refuse_nan(TriggerError, timeout=timeout, poll=poll)
+        # Before the first diag, so the verdict on the argument does not depend
+        # on what the game happens to answer. Zero is allowed: it means "ask
+        # again at once", and each diag already waits on the game.
+        if poll < 0:
+            raise TriggerError(
+                f"`poll` is {poll}, and a wait cannot sleep a negative number of "
+                "seconds between polls. The game was not asked anything. Pass "
+                "zero or more."
+            )
 
         began = time.monotonic()
         deadline = began + timeout
@@ -1731,7 +1744,9 @@ class Session:
                 break
 
             if field not in dump.fields:
-                raise TriggerError(_unknown_field_message(field, dump.fields))
+                raise TriggerError(
+                    _unknown_field_message(field, dump.fields, server=server)
+                )
             last = dump.fields[field]
 
             if op == "changed":
@@ -1793,10 +1808,10 @@ class Session:
 
     def _await_file(self, path: Path, *, timeout: float, what: str) -> None:
         deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline:
+        while (left := deadline - time.monotonic()) > 0:
             if path.is_file():
                 return
-            time.sleep(0.5)
+            time.sleep(min(0.5, left))
 
         raise TriggerError(
             f"no {what} within {timeout:.0f}s at {path}. The game may not be "

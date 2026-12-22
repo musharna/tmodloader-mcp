@@ -553,11 +553,6 @@ def test_wait_until_polls_until_a_typed_counter_crosses_the_value(install):
     assert after == before
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="session._unknown_field_message says 'the server reports' whenever the "
-    "dump has a `side` field, which every client diag has",
-)
 def test_wait_until_names_the_side_that_was_actually_asked(install):
     """A misspelled field on the CLIENT is reported as the SERVER's."""
     _session_up(install)
