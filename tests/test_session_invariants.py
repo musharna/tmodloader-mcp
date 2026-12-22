@@ -552,22 +552,23 @@ def test_a_spawn_that_never_happened_leaves_no_warning_about_leftovers(
     assert blind.value.__notes__ == [session_mod._UNWIND_BLIND]
 
 
-def test_stop_lets_go_of_the_handles_that_have_exited(cfg, monkeypatch):
+def test_a_handle_is_held_until_its_process_exits(cfg, monkeypatch):
     class Running:
         def poll(self):
             return None
 
-    alive = Running()
+    alive, new = Running(), Running()
     monkeypatch.setattr(session_mod, "_pid_table", lambda c: {})
-    running = Session(
-        cfg=cfg,
-        mode="server_client",
-        port=7810,
-        player=SELF,
-        children=[Exited(), alive],
-    )
+    monkeypatch.setattr(session_mod, "_children", [Exited(), alive])
+    running = Session(cfg=cfg, mode="server_client", port=7810, player=SELF)
     assert session_mod.stop(cfg, running) == []
-    assert running.children == [alive]
+    assert session_mod._children == [alive]
+
+    # The next start reaps too, and holds the one it made.
+    session_mod._children.append(Exited())
+    monkeypatch.setattr(session_mod.subprocess, "Popen", lambda cmd, **kw: new)
+    session_mod._spawn(cfg, ["game"])
+    assert session_mod._children == [alive, new]
 
 
 def test_a_join_whose_pids_cannot_be_recorded_says_so(cfg, monkeypatch):

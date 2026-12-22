@@ -1,6 +1,6 @@
 """What a faked `subprocess.Popen` hands back: a handle, as the real one does.
 
-`stop` polls the handles a session holds, so a fake that returns None is not a
+The harness polls every handle it holds, so a fake that returns None is not a
 stand-in for `Popen` but a crash of its own.
 """
 

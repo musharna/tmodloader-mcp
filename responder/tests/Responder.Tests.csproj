@@ -12,12 +12,12 @@
   </ItemGroup>
   <ItemGroup>
     <!-- THE PROOF. Nothing of any mod's appears on this list. FrameShot,
-         DevResponder and DevMutations are absent because they import Terraria
-         and XNA, which are not on a build machine; they are covered by the
-         source scans in VendorBoundaryTests, DevResponderContractTests and
-         DevMutationsTests instead, and that limit is stated in each. The
-         template mod under template/ compiles all ten against a real
-         tModLoader, which is the other half. -->
+         DevResponder, DevMutations, DevChat and DevCommandBridge are absent
+         because they import Terraria and XNA, which are not on a build
+         machine; they are covered by the source scans in VendorBoundaryTests,
+         DevResponderContractTests and DevMutationsTests instead, and that
+         limit is stated in each. The template mod under template/ compiles all
+         thirteen against a real tModLoader, which is the other half. -->
     <Compile Include="../DevArtifacts.cs" />
     <Compile Include="../DevBridgeGate.cs" />
     <Compile Include="../DevCommandRegistry.cs" />

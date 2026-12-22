@@ -29,11 +29,11 @@ keeping, not because they broke a released API.
   belongs to the session, so `stop` closes it.
 - **`launch` and `join` name a missing `dotnet.exe`** instead of failing with a
   bare "Error executing tool".
-- **`launch` and `join` keep hold of the processes they start**, so each is reaped
-  when it exits rather than left as a zombie.
+- **The processes `launch` and `join` start are reaped once they exit**, at the
+  next start or `stop`, rather than left as zombies.
 - **`log_watch` refuses a bad `poll` whatever the log holds.** A `poll` of 0 or
   less was accepted when the first read already matched.
-- **Five documents match the code.** Two contradicting mod source paths make every
+- **Six documents match the code.** Two contradicting mod source paths make every
   tool refuse; the server does start. `MOD_CONTRACT.md` lists the eight fields
   that stay text. The responder and template READMEs count thirteen files, five of
   them not compiled in CI.

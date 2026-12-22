@@ -981,12 +981,6 @@ class Session:
     #: pids go into `started`, where `stop` already looks, so teardown needs
     #: no knowledge of this at all.
     joined: list[str] = field(default_factory=list)
-    #: Handles of the processes this session spawned, held so each can be
-    #: reaped: a dropped `Popen` warns "still running" and leaves a zombie.
-    #: Not what `stop` kills - these are the WSL-side ends, `started` the game.
-    children: list[subprocess.Popen] = field(
-        default_factory=list, repr=False, compare=False
-    )
 
     # ---- artifacts -------------------------------------------------------
 
@@ -2292,15 +2286,30 @@ def world_problem(world: str) -> str | None:
     return None
 
 
-def _spawn(cfg: Config, cmd: list[str]) -> subprocess.Popen:
+#: Every process started here that has not been seen to exit. A dropped `Popen`
+#: warns "still running" and leaves a zombie, and a launch that fails hands back
+#: no session to hold one. Not what `stop` kills: these are the WSL-side ends,
+#: `Session.started` is the game.
+_children: list[subprocess.Popen] = []
+
+
+def _reap() -> None:
+    """Let go of the children that have exited; `poll` is what reaps one."""
+    _children[:] = [child for child in _children if child.poll() is None]
+
+
+def _spawn(cfg: Config, cmd: list[str]) -> None:
     """Start one game process, or refuse naming the runtime that would not start."""
+    _reap()
     try:
-        return subprocess.Popen(
-            cmd,
-            cwd=str(cfg.tml_dir),
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            stdin=subprocess.DEVNULL,
+        _children.append(
+            subprocess.Popen(
+                cmd,
+                cwd=str(cfg.tml_dir),
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                stdin=subprocess.DEVNULL,
+            )
         )
     except OSError as refused:
         raise SessionError(
@@ -2436,12 +2445,14 @@ def launch(
     # between the two - the very interrupt the comment below cites as the case
     # that matters most. A leak the block was written to close, one statement
     # above where the block began.
+    spawned = False
     try:
-        session.children.append(_spawn(cfg, server_cmd))
+        _spawn(cfg, server_cmd)
+        spawned = True
 
         if mode == "server_client":
             client_cmd = _client_join_cmd(cfg, port, player)
-            session.children.append(_spawn(cfg, client_cmd))
+            _spawn(cfg, client_cmd)
 
         _wait_ready(cfg, mode=mode, player=player, timeout=timeout, port=port)
     except BaseException as failure:
@@ -2463,7 +2474,7 @@ def launch(
         salvage = _pid_table(cfg)
         if salvage is None:
             salvage = {}
-            if session.children:
+            if spawned:
                 failure.add_note(_UNWIND_BLIND)
         session.started = set(salvage) - existing
         session.stamps = {pid: salvage[pid] for pid in session.started}
@@ -2584,9 +2595,10 @@ def join(
     # owns the process until it can hand it back. A client that starts and
     # never becomes ready would otherwise stay up held by nobody, because this
     # function never returned and the session never learned its pid.
-    spawned: list[subprocess.Popen] = []
+    spawned = False
     try:
-        spawned.append(_spawn(cfg, client_cmd))
+        _spawn(cfg, client_cmd)
+        spawned = True
 
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
@@ -2640,12 +2652,10 @@ def join(
                 # also survived cleanup is something they need told, not
                 # something that should replace it.
                 failure.add_note(str(leak))
-        session.children += spawned
         raise
 
     # Strict for `launch`'s reason: a joined client this session cannot find
     # later is a game nothing owns.
-    session.children += spawned
     table = _pid_table(cfg)
     if table is None:
         raise SessionError(
@@ -2950,7 +2960,7 @@ def stop(
         _release_trigger(cfg, player=player, port=session.port)
 
     session.started = survivors
-    session.children = [c for c in session.children if c.poll() is None]
+    _reap()
 
     if survivors:
         raise SessionError(
