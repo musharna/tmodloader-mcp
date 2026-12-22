@@ -182,10 +182,22 @@ def test_a_lock_deadline_is_finite_or_none_for_any_content(tmp_path):
 
 
 def test_clearing_matches_the_mods_own_addressing_rule():
-    """Ours exactly when `parse` reads no target, or one equal to the
-    addressee under casefold - the rule `DevResponder` applies on its side."""
+    """Ours exactly when `parse` reads no target, or one the mod takes for the
+    addressee - the rule `DevResponder` applies on its side. Which names are
+    one client is written out, as `DevRequest.IsFor` answered on .NET 8:
+    `Straße` and `STRASSE` are two, though casefold makes them one."""
     rng = random.Random(SEED)
-    names = ["n43n", "N43N", "Other", "port7810", "Straße", "STRASSE", "名前"]
+    client = {
+        "n43n": 1,
+        "N43N": 1,
+        "Other": 2,
+        "port7810": 3,
+        "Straße": 4,
+        "straße": 4,
+        "STRASSE": 5,
+        "名前": 6,
+    }
+    names = list(client)
     verbs = ["diag", "shot:full", "", "capture", "say:a@b"]
     for _ in range(500):
         verb = rng.choice(verbs)
@@ -200,7 +212,7 @@ def test_clearing_matches_the_mods_own_addressing_rule():
             or request.target is None
             or (
                 addressee is not None
-                and request.target.casefold() == addressee.casefold()
+                and client.get(request.target) == client[addressee]
             )
         )
         assert session_mod._is_ours_to_clear(payload, addressee=addressee) is expected

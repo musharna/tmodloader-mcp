@@ -366,6 +366,26 @@ keeping, not because they broke a released API.
   Python.** On 3.14 it read as "there is no capture called ..." and on 3.12
   and 3.13 as "cannot be looked up"; it is now "cannot be looked up"
   everywhere.
+- **A request is matched to a client the way the mod matches it.** This side
+  compared names with `str.casefold`, which makes `Straße` and `STRASSE` one
+  name; the mod holds them apart. So `launch` and `stop` could delete the other
+  client's pending request, `trigger`/`diag`/`shot` could wait at the wrong
+  client's reply file, and `join` refused the second as a duplicate.
+- **`server` together with `target` no longer jams the dedicated server.** The
+  request went out addressed to the player, which no server answers or removes,
+  so it timed out and blocked every later server-side request. It now goes to
+  the server; `target` is ignored there, as the reply path already did.
+- **A `timeout` too short for any reply is refused before the request is
+  sent.** `trigger("give", ..., timeout=-1)` wrote the request, reported
+  failure, and left the game to carry it out. Anything under 0.1s, zero and
+  negatives included, now writes nothing.
+- **`stop` releases a pending request addressed to a client it brought in with
+  `join`,** not only one addressed to the session's own player. The leftover
+  held the shared trigger against every later request.
+- **A process query that fails on a localised Windows is reported as a failed
+  query.** One accented character in PowerShell's error text escaped as
+  `UnicodeDecodeError`. The query and `taskkill` also no longer share the
+  server's stdin, where they could swallow an MCP client's requests.
 - **`launch` refuses a port outside 1-65535 before anything starts.** `0`,
   `-1` or `70000` was handed to the server, which can never become ready on
   it, so the call waited out its whole timeout and then blamed the heartbeat.
