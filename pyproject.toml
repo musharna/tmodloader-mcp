@@ -100,6 +100,13 @@ exclude = ["docs/superpowers"]
 
 [tool.mutmut]
 source_paths = ["src"]
-also_copy = [".github", ".gitignore", ".mcp.json", ".pre-commit-config.yaml", "CHANGELOG.md", "CLAUDE.md", "LICENSE", "README.md", "docs", "global.json", "responder", "scripts", "template", "tools"]
+# mutmut runs the suite inside its own copy, mutants/. Every tracked top-level
+# entry goes into it, so a test that reads one still passes there
+# (tests/test_mutmut_copy.py keeps this list complete).
+also_copy = [".github", ".gitignore", ".mcp.json", ".pre-commit-config.yaml", "CHANGELOG.md", "CLAUDE.md", "LESSONS.md", "LICENSE", "README.md", "REVIEW.md", "assets", "docs", "global.json", "responder", "scripts", "server.json", "template", "tools"]
 # test_mcp_protocol drives the stdio server as a subprocess, which mutmut's in-process output capture closes
-pytest_add_cli_args = ["--ignore=tests/test_mcp_protocol.py"]
+# The other one installs a wheel built from mutmut's copy, whose code imports mutmut, where mutmut is not
+pytest_add_cli_args = [
+    "--ignore=tests/test_mcp_protocol.py",
+    "--deselect", "tests/test_audit_optionaldeps.py::test_api_search_from_the_installed_wheel_can_find_its_indexer",
+]

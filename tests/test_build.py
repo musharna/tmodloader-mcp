@@ -436,7 +436,12 @@ def test_a_successful_summary_reads_back_as_the_same_verdict(errors):
         assert failed.ok == (errors == 0)
 
 
-@pytest.mark.parametrize("ending", ["\n", "\r\n", "\r"], ids=repr)
+def _name(value):
+    """A test name without a backslash (tests/test_mutmut_copy.py says why)."""
+    return ascii(value).replace("\\", "/")
+
+
+@pytest.mark.parametrize("ending", ["\n", "\r\n", "\r"], ids=_name)
 def test_line_endings_do_not_change_the_verdict(ending):
     """Windows prints CRLF, and a bare CR is a line break to `splitlines`."""
     for output in (CLEAN, WARNINGS, ERRORS, GAME_OPEN, CLEAN + GAME_OPEN):
